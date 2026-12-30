@@ -3042,7 +3042,126 @@ function sketch(m){
   $('visual').hidden=!pic;$('sk').innerHTML=pic;
   $('sk').setAttribute('aria-label','Условная схема · '+modeSel.selectedOptions[0].textContent);
 }
+const cam=document.createElement('div');
+cam.className='pro card';cam.id='solidcam';
+document.querySelector('#mMill .stack .card').after(cam);
+cam.innerHTML=`
+<style>
+#solidcam{margin:0;scroll-margin-top:62px;border-color:var(--accent)}
+#solidcam .tog{display:flex;gap:4px;margin:6px 0}
+#solidcam .tog button{flex:1;padding:6px 2px;font-size:13px}
+#solidcam .cr{display:grid;grid-template-columns:minmax(0,1fr) minmax(84px,36%) 42px;gap:5px;align-items:center;margin:5px 0}
+#solidcam input,#solidcam .cv{font:600 16px var(--mono);text-align:right;margin:0;padding:6px;color:var(--accent);min-width:0}
+#solidcam input::placeholder{font-size:13px;color:var(--fg-dim)}
+#solidcam .cr button{padding:4px;font-size:19px}
+#solidcam label{color:var(--fg);font-size:14px}
+#solidcam small{display:block;color:var(--fg-dim);font-size:12px}
+#solidcam h3{margin:14px 0 4px;font-size:15px}
+#solidcam .on{background:var(--accent);color:var(--accent-fg)}
+#solidcam input.err{outline:2px solid var(--bad)}
+</style>
+<div class="szm"><strong style="font-size:19px">В SolidCAM</strong><button id="camAuto">Сбросить</button></div>
+<p id="camInfo"></p>
+<small>Выберите единицы как в SolidCAM. Нажмите ⧉, чтобы скопировать число. Пустые дополнительные поля пропустите.</small>
+<div id="camRows"></div>
+<p class="problem" id="camBad" role="status"></p>
+<details><summary>Как заполнить остальные поля</summary>
+<p>XY и Spin rate берутся из расчёта. Введите свои числа для ручной настройки. Очистите поле, чтобы вернуть автоматический расчёт.</p>
+<p>Spin finish и Ramp spin оставьте пустыми, если отдельные обороты отключены. Для Z используются основные обороты. Для чистовой и наклонного входа используются их отдельные обороты, если они заданы.</p>
+<p>Кнопка ниже пересчитает чистовую XY, Z и Ramp feed от текущей подачи XY в мм/мин по долям из примера. Применяйте только для подходящей операции. Проверьте возможность осевого врезания и ограничения фрезы.</p>
+<button id="camExample">Как на скриншоте · 60% / 10% / 10%</button>
+<p>Step down и Step over перенесите, если задаёте эти параметры в инструменте. Угол входа, диаметр спирали, вращение и проценты переходов зависят от траектории и инструмента.</p>
+</details>`;
+const jump=document.createElement('button');
+jump.textContent='В SolidCAM ↓';jump.className='primary';
+jump.onclick=()=>visit('solidcam');$('actions').prepend(jump);
+const camFields=['camFinish','camZ','camRamp','camFinishS','camRampS'];
+const camNames=['Подача в XY','Чистовая XY','По оси Z','Ramp feed','Spin rate','Spin finish','Ramp spin','Step down (ap)','Step over (ae)'];
+const camIds=['camXY',...camFields.slice(0,3),'camS',...camFields.slice(3),'camAp','camAe'];
+const camHints=['Рабочая подача','Чистовой проход','Осевой вход','Наклонный вход','Обороты','Чистовая','Наклонный вход','Глубина, мм','Шаг, мм'];
+const camModes=[['F · мм/мин','FZ · мм/зуб'],['S · об/мин','V · м/мин']];
+const camUnits=[0,0];
+camNames.forEach((name,i)=>{
+  if(i===0||i===4||i===7){
+    const g=i===0?0:1;
+    $('camRows').insertAdjacentHTML('beforeend','<h3>'+(i===0?'Подача':i===4?'Скорость':'Technology · мм')+'</h3>');
+    if(i!==7){
+      const row=document.createElement('div');row.className='tog';
+      camModes[g].forEach((label,j)=>{
+        const b=document.createElement('button');b.textContent=label;b.id='camMode'+g+j;
+        b.onclick=()=>{camUnits[g]=j;renderCam()};row.append(b);
+      });
+      $('camRows').append(row);
+    }
+  }
+  const id=camIds[i];
+  $('camRows').insertAdjacentHTML('beforeend','<div class="cr"><label for="'+id+'">'+name+'<small>'+camHints[i]+'</small></label><input id="'+id+'" type="number" step="any" min="0" placeholder="—"><button id="'+id+'Copy" aria-label="Копировать '+name+'">⧉</button></div>');
+  $(id+'Copy').onclick=async()=>{
+    const v=val(id);
+    try{await navigator.clipboard.writeText(v);msg(name+' · '+v)}catch{prompt(name,v)}
+  };
+  $(id).oninput=()=>editCam(i);
+  $(id).onblur=()=>renderCam();
+});
+const camValues=read('szm.solidcam',{});
+const rounded=(v,d=6)=>String(+v.toFixed(d));
+function camFactor(i){
+  if(i>=7)return 1;
+  if(i>=4)return camUnits[1]?pi*num('dia')/1000:1;
+  const n=(i===1?camValues.camFinishS:i===3?camValues.camRampS:0)||millState?.n;
+  return camUnits[0]?1/(n*num('z')):1;
+}
+function editCam(i){
+  const id=camIds[i],v=val(id);
+  if(i>=7){
+    const el=$(i===7?'ap':'ae');el.value=v;el.dispatchEvent(new Event('input'));
+  }else if(i===0||i===4){
+    const key=i===0?'fzMan':'sMan';
+    if(i===0){
+      const mode=camUnits[0]?'per':'F';
+      for(const b of document.querySelectorAll('#fzManU button'))b.setAttribute('aria-pressed',String(b.dataset.v===mode));
+    }
+    $(key).value=v===''?'':rounded(+v/(i===4?camFactor(i):1),9);
+    calc();
+  }else{
+    camValues[id]=v===''?null:+v/camFactor(i);
+  }
+  save('szm.solidcam',camValues);
+  renderCam();
+}
+function renderCam(){
+  const s=millState;
+  jump.hidden=curMode()!=='mill';
+  camUnits.forEach((u,g)=>[0,1].forEach(j=>{
+    const b=$('camMode'+g+j);b.classList.toggle('on',j===u);b.setAttribute('aria-pressed',String(j===u));
+  }));
+  $('camInfo').textContent=mat().name+' · Ø'+val('dia')+' · '+val('z')+' зуб. · '+(val('sMan')||val('fzMan')?'ручная настройка':'авто');
+  const issues=[];
+  if(!s||s.errors.length)issues.push('Проверьте предупреждения расчёта.');
+  if(['sMan','fzMan'].some(k=>val(k)!==''&&num(k)<=0))issues.push('S и подача должны быть больше нуля.');
+  const raw=[s?.F,camValues.camFinish,camValues.camZ,camValues.camRamp,s?.n,camValues.camFinishS,camValues.camRampS,num('ap'),num('ae')];
+  camIds.forEach((id,i)=>{
+    const el=$(id),n=raw[i],factor=camFactor(i);
+    const bad=n!=null&&(!(n>0)||n>(i<4?num('vfMax'):i<7?num('nMax'):Infinity));
+    if(bad)issues.push(camNames[i]+' вне допустимого диапазона.');
+    el.classList.toggle('err',bad);
+    el.disabled=!s&&i<7;
+    if(document.activeElement!==el)el.value=n!=null&&Number.isFinite(n*factor)&&(!el.disabled)?rounded(n*factor,i<4&&camUnits[0]?7:i>=4&&i<7&&!camUnits[1]?0:3):'';
+  });
+  $('camBad').textContent=issues.join(' ');
+  for(const id of camIds)$(id+'Copy').disabled=!!issues.length||!(num(id)>0);
+  $('camExample').disabled=!s;
+}
+function clearCam(){for(const id of camFields)camValues[id]=null;save('szm.solidcam',camValues)}
+$('camAuto').onclick=()=>{clearCam();$('resetMan').click();$('resetApAe').click();renderCam()};
+$('camExample').onclick=()=>{
+  const F=millState.F;
+  Object.assign(camValues,{camFinish:F*.6,camZ:F*.1,camRamp:F*.1});save('szm.solidcam',camValues);renderCam();
+};
+for(const id of ['mat','toolType','grade','dia','z'])$(id).addEventListener('change',()=>{clearCam();renderCam()});
+
 function display(){
+  renderCam();
   const m=curMode(),ids=BAR[m],section=$(MODES[m]);
   const warning=section.querySelector('.warns .bad'),unsafe=section.querySelector('pre[data-unsafe=true]');
   $('showCompare').hidden=m!=='mill';
