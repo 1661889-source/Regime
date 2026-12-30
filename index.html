@@ -259,6 +259,7 @@ body.padded{padding-bottom:260px}
 <div class="menuGrid">
 <a href="../center-calc/Centr.html">Центр и Z</a>
 <button data-go="cut">Режимы резания</button>
+<button data-go="compare">Загрузка станка</button>
 <button data-go="engineering">Инженерные расчёты</button>
 <button data-go="library">Мои инструменты</button>
 <button data-go="machineProfile">Мои станки</button>
@@ -286,7 +287,7 @@ body.padded{padding-bottom:260px}
     <div class="row toprow">
       <div><label class="label" for="mat">Материал</label><select id="mat"></select></div>
       <div><label class="label" for="nMax">Макс. S, об/мин</label><input id="nMax" type="number" value="12000" step="500" min="500"></div>
-      <div><label class="label" for="nWork">Предел авто S, об/мин</label><input id="nWork" type="number" value="12000" step="500" min="500" inputmode="numeric"></div>
+      <div><label class="label" for="nWork">Предел S, об/мин</label><input id="nWork" type="number" value="12000" step="500" min="500" inputmode="numeric"></div>
     </div>
     <div class="hint" id="nInfo" aria-live="polite"></div>
     <details class="legend">
@@ -325,7 +326,8 @@ body.padded{padding-bottom:260px}
 <div id="spindle" hidden>
   <div class="flex"><strong id="speedNow"></strong>
     <button id="slower">−5%</button><button id="faster">+5%</button>
-    <button id="softFeed">Подача −10%</button><button id="autoSF">Авто S и F</button>
+    <button id="softFeed">Подача −10%</button><button id="autoSF">Вернуть авто</button>
+    <select id="resetScope" aria-label="Что вернуть в автоматический режим"><option value="both">S и F</option><option value="s">Обороты</option><option value="f">Подачи</option><option value="all">S, F, ap, ae</option></select>
   </div>
   <div id="speedWhy"></div>
   <label id="boostLabel"><input type="checkbox" id="boostFeed" style="width:auto;min-height:0"> Повышать авто fz при малых ap и ae</label>
@@ -1202,7 +1204,7 @@ function nRec(cn, ld){
   recWhy=why.join(', ');
   return Math.floor(w);
 }
-function recNote(nLim){ const nMax=num('nMax')||12000; return nLim<nMax ? ` Предел авто S ${nf(nLim)} (${recWhy}). Станок даёт до ${nf(nMax)} — если нет вибрации, поднимите вручную в плитке «Обороты S».` : ''; }
+function recNote(nLim){ const nMax=num('nMax')||12000; return nLim<nMax ? ` Предел S ${nf(nLim)} (${recWhy}). Станок даёт до ${nf(nMax)}.` : ''; }
 // Допустимая непрерывная мощность: если паспортной кривой нет, возвращаем заданную S1.
 function escapeText(v){return String(v).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));}
 // Некорректный ввод никогда не оставляет прежние результаты или копируемый G-код.
@@ -1224,7 +1226,12 @@ function fixtureK(){ return Math.min(1,Math.max(0.3,parseFloat($('clamp').value)
 const feedBoost={mill:false,ball:false};
 function rpm(n){return Math.max(1,Math.round(n))}
 const cuttingLevels=[['Щадящий',0.85],['Нормальный',1],['Агрессивный',1.1]];
-const selectedLevel={};
+const selectedLevel={},toolRPM={};
+function speedFor(mode,vc,d){
+  const n=vc*1000/(Math.PI*d);
+  toolRPM[mode]=rpm(n);
+  return n;
+}
 function levelFactor(mode){return selectedLevel[mode]??1}
 function fixtureAutoN(n,mode){
   return rpm(Math.min(nRec(),n*Math.sqrt(fixtureK())*levelFactor(mode)));
@@ -1239,7 +1246,7 @@ function machineWarnings(W,n,F,P,opts={}){
   const nMax=num('nMax')||12000, nWork=Math.min(num('nWork')||nMax,nMax),
         vfMax=num('vfMax')||10000, vfWork=num('vfWork');
   if(n>nMax+0.1) W.push(['bad',`S ${nf(n)} больше паспортного ${nf(nMax)} — работа на станке недопустима.`]);
-  else if(n>nWork+0.1) W.push(['',`S ${nf(n)} выше рабочих ${nf(nWork)} (ручное значение сохранено).`]);
+  else if(n>nWork+0.1) W.push(['bad',`S ${nf(n)} выше заданного предела ${nf(nWork)} об/мин. Снизьте обороты или верните авто.`]);
   if(F>vfMax+0.1) W.push(['bad',`F ${nf(F)} выше максимума станка ${nf(vfMax)} — заданная fz/f сохранена.`]);
   else if(vfWork>0 && F>vfWork) W.push(['',`F ${nf(F)} выше заданной рабочей ${nf(vfWork)}.`]);
   const s1=machinePower(n), s2=num('pS2')||11;
@@ -1349,7 +1356,7 @@ function calc(){
   const vcRef={P:180,M:110,K:150,N:600,S:90}[m.iso];
   const vcTab = hss ? hssData[strat==='rough'?0:strat==='hsm'?1:2]*(m.vc.rough/vcRef) : t.idx ? m.vc.rough*IDX_VC[m.iso]*(strat==='finish'?1.15:1) : m.vc[strat];
   let vc = scaledVc((num('catVc')>0 ? num('catVc') : vcTab*(hss?1:gk[0]))*(1+k.vc/100));
-  let n = vc*1000/(Math.PI*D), capped=false;
+  let n = speedFor('mill',vc,D), capped=false;
   const nLim=nRec(g[0].startsWith('cn'), ld);
   if(n>nLim){ n=nLim; capped=true; }
   const baseN=n*Math.sqrt(fixtureK());
@@ -1538,7 +1545,7 @@ function powerBar(P, barId, pillId, n){
 }
 // Нельзя копировать G-код с явно невозможными пределами станка.
 function codeSafety(id,n,F,invalid=false){
-  const el=$(id), maxN=num('nMax')||12000, maxF=num('vfMax')||10000;
+  const el=$(id), maxN=nRec(), maxF=num('vfMax')||10000;
   const bad=invalid || n>maxN+0.1 || F>maxF+0.1 || !(n>0) || !(F>0);
   el.dataset.unsafe=bad?'true':'false';
   $(id.replace('Code','Copy')).disabled=bad;
@@ -1606,7 +1613,7 @@ function dCalc(){
   vc*=k; f*=k;
 
   const nLim=nRec($('dGrade').value==='cn', 0);
-  let n=vc*1000/(Math.PI*D), capped=false; if(n>nLim){ n=nLim; capped=true; }
+  let n=speedFor('drill',vc,D), capped=false; if(n>nLim){ n=nLim; capped=true; }
   n=fixtureAutoN(n,'drill');
   const nAuto=n, fAuto=f;
   const sM=num('dSMan');
@@ -1698,7 +1705,7 @@ function tCalc(){
   passes=Math.max(1,passes);
   if(type==='multi' && L>2*d) passes+=1;
   const nLim=nRec($('tGrade').value==='cn', 0);
-  let n=vc*1000/(Math.PI*d), capped=false; if(n>nLim){ n=nLim; capped=true; }
+  let n=speedFor('thread',vc,d), capped=false; if(n>nLim){ n=nLim; capped=true; }
   n=fixtureAutoN(n,'thread');
   const nAuto=n, fzAuto=fz, pAuto=passes;
   const sM=num('tSMan'), pM=Math.round(num('tPassMan'));
@@ -1870,7 +1877,7 @@ function cCalc(){
     fz = (t==='ci' ? 0.08 : 0.04*Math.pow(Math.min(Math.max(Dmax,3),20)/10,0.8)) * C_FZK[c] * gk[1];
     if(cOp==='deburr') fz*=1.2;
     vc=scaledVc(vc); fz=scaledFeed(fz,'chamfer');
-    let nA = vc*1000/(Math.PI*Math.max(De,0.5)), capped=false; if(nA>nLim){ nA=nLim; capped=true; }
+    let nA = speedFor('chamfer',vc,Math.max(De,0.5)), capped=false; if(nA>nLim){ nA=nLim; capped=true; }
     nA=fixtureAutoN(nA,'chamfer');
     const sM=num('cSMan');
     n = sM>0 ? rpm(sM) : nA;
@@ -1909,7 +1916,7 @@ function cCalc(){
     else { vc=CS_VC[c]*gk[0]; }
     let f = (0.05 + 0.003*Dk) * C_FZK[c] * gk[1] * (t==='hss1'?1.2:1) * (t==='spot'?0.8:1);
     vc=scaledVc(vc); f=scaledFeed(f,'chamfer');
-    let nA = vc*1000/(Math.PI*Dk), capped=false; if(nA>nLim){ nA=nLim; capped=true; }
+    let nA = speedFor('chamfer',vc,Dk), capped=false; if(nA>nLim){ nA=nLim; capped=true; }
     nA=fixtureAutoN(nA,'chamfer');
     const sM=num('cSMan');
     n = sM>0 ? rpm(sM) : nA;
@@ -2000,7 +2007,7 @@ function kCalc(){
   if(ld>3) k*=0.6; else if(ld>2) k*=0.8;
   vc*=k;
   const nLim=nRec($('kGrade').value==='cn', 0);
-  let n=vc*1000/(Math.PI*D); if(n>nLim) n=nLim;
+  let n=speedFor('tap',vc,D); if(n>nLim) n=nLim;
   n=fixtureAutoN(n,'tap');
   const nA=n, sM=num('kSMan'); if(sM>0) n=rpm(sM);
   $('kSMan').placeholder='авто '+nf(nA);
@@ -2086,7 +2093,7 @@ function qCalc(){
   }
   vc=scaledVc(vc); f=scaledFeed(f,'ream');
   const nLim=nRec($('qGrade').value==='cn', qOp==='bore'?num('qLD'):0);
-  let n=vc*1000/(Math.PI*D); if(n>nLim){ n=nLim; W.push(['info',`Предел авто S ${nf(nLim)} об/мин.`]); }
+  let n=speedFor('ream',vc,D); if(n>nLim){ n=nLim; W.push(['info',`Предел S ${nf(nLim)} об/мин.`]); }
   n=fixtureAutoN(n,'ream');
   const nA=n, fA=f, sM=num('qSMan');
   if(sM>0) n=rpm(sM);
@@ -2131,7 +2138,7 @@ function bCalc(){
     const De=D*Math.sin(ang);
     const vc=scaledVc(m.vc.finish*gk[0]);
     const nLim=nRec($('bGrade').value==='cn', 0);
-    let n=vc*1000/(Math.PI*Math.max(De,0.1)), capped=false; if(n>nLim){ n=nLim; capped=true; }
+    let n=speedFor('ball',vc,Math.max(De,0.1)), capped=false; if(n>nLim){ n=nLim; capped=true; }
     n=fixtureAutoN(n,'ball');
     const nAuto=n; if(num('bSMan')>0) n=rpm(num('bSMan'));
     const thin=feedBoost.ball?Math.min(D/Math.max(De,0.01),2.5):1;
@@ -2464,7 +2471,7 @@ Object.entries(EXP_TILE).forEach(([id,txt])=>{
 const EXP_INPUT = {
   dia:'диаметр фрезы', z:'зубьев у фрезы или пластин в корпусе', ld:'длина от патрона до кончика / диаметр', ap:'глубина по Z за проход', ae:'ширина захвата сбоку',
   clamp:'тип закрепления влияет на безопасные ap/ae и предупреждения', toolType:'монолит или корпус со сменными пластинами', grade:'класс инструмента меняет режимы',
-  nMax:'больше станок не даёт', nWork:'до скольки считать рекомендуемые', mat:'марка обрабатываемого материала',
+  nMax:'больше станок не даёт', nWork:'ограничение для расчёта и переноса в CAM', mat:'марка обрабатываемого материала',
   dD:'диаметр сверла', dL:'глубина отверстия по полному диаметру', kL:'длина резьбы в отверстии', tL:'длина резьбы', td:'диаметр резьбофрезы', tz:'зубьев у резьбофрезы',
   qD:'диаметр готового отверстия', qL:'глубина обработки', qAp:'сколько снимаем на сторону', qLD:'длина расточной оправки / диаметр',
   cC:'катет фаски', cTip:'диаметр притупления вершины, 0 — острая', cT:'насколько вершина ниже фаски, чтобы не резать кончиком', cDmax:'наибольший диаметр инструмента',
@@ -2711,6 +2718,7 @@ const fill=(ids,d)=>ids.forEach(id=>{if(d[id]!=null)$(id).value=d[id]});
 function visit(id){
   const node=$(id);if(!node)return;
   $('navBox').hidden=true;
+  if(id==='cut'){window.scrollTo(0,0);return}
   if(id==='compare'||id==='library'&&curMode()==='life')setMode('mill');
   for(let n=node;n;n=n.parentElement)if(n.tagName==='DETAILS')n.open=true;
   node.scrollIntoView({block:'start'});
@@ -2739,6 +2747,7 @@ const machine=$('machineProfile');
 const panel=$('quick').parentElement;
 machine.before(panel);
 const quick=$('quick');
+panel.id='moreTools';
 const overview=document.createElement('div');overview.className='pro';
 $('mMill').before(overview);
 overview.append(quick,$('statusLine'),$('visual'),$('actions'));
@@ -2792,6 +2801,13 @@ function redraw(key,id,selected=''){
   const box=$(id);box.replaceChildren(new Option('— выбрать —',''));
   read(key,[]).map((r,i)=>({r,i})).sort((a,b)=>Number(!!b.r.favorite)-Number(!!a.r.favorite)).forEach(({r,i})=>box.add(new Option((r.favorite?'★ ':'')+r.name,String(i))));
   box.value=String(selected);
+  const fast=$(id+'Fast');
+  if(fast){
+    fast.replaceChildren(...Array.from(box.options,o=>o.cloneNode(true)));
+    fast.options[0].textContent='Выбор';
+    fast.add(new Option('Настроить…','manage'));
+    fast.value=box.value;
+  }
 }
 function catalog(key,id,name,data){
   if(!name.trim())return msg('Укажите название');
@@ -2811,6 +2827,24 @@ function applyMachine(d){
   for(const id of machineFields)$(id).dispatchEvent(new Event('input',{bubbles:true}));
   updateAllModes();
 }
+const startBar=document.createElement('div');
+startBar.id='startBar';
+document.querySelector('.top').before(startBar);
+for(const [id,title,load,menu] of [['machines','Станок','loadM','machineProfile'],['toolPresets','Инструмент','toolLoad','library']]){
+  const label=document.createElement('label'),fast=document.createElement('select');
+  label.className='label';label.textContent=title;fast.id=id+'Fast';label.append(fast);startBar.append(label);
+  fast.onchange=()=>{
+    if(fast.value==='manage'){fast.value=$(id).value;visit(menu);return}
+    if(fast.value===''){fast.value=$(id).value;return}
+    $(id).value=fast.value;$(load).click();
+  };
+}
+const ceiling=$('nWork').cloneNode();
+ceiling.id='workLimit';
+const ceilingLabel=document.createElement('label');
+ceilingLabel.className='label';ceilingLabel.textContent='Макс. об/мин';ceilingLabel.append(ceiling);startBar.append(ceilingLabel);
+ceiling.oninput=()=>{$('nWork').value=ceiling.value;$('nWork').dispatchEvent(new Event('input',{bubbles:true}))};
+$('nWork').addEventListener('input',()=>ceiling.value=val('nWork'));
 redraw(machinesKey,'machines');redraw(toolsKey,'toolPresets');
 $('saveM').onclick=()=>{
   if(profileError())return msg(profileError());
@@ -2818,11 +2852,11 @@ $('saveM').onclick=()=>{
 };
 $('loadM').onclick=()=>{
   const r=read(machinesKey,[])[val('machines')];if(!r)return msg('Выберите станок');
-  applyMachine(r.data);msg('Загружен станок '+r.name);
+  $('machinesFast').value=val('machines');applyMachine(r.data);msg('Загружен станок '+r.name);
 };
 $('newM').onclick=()=>{
   applyMachine(Object.fromEntries(machineFields.map(id=>[id,$(id).defaultValue])));
-  $('machines').value='';$('machineName').focus();
+  $('machinesFast').value=$('machines').value='';$('machineName').focus();
 };
 $('deleteM').onclick=()=>remove(machinesKey,'machines');
 $('toolDelete').onclick=()=>remove(toolsKey,'toolPresets');
@@ -2871,6 +2905,7 @@ $('toolSave').onclick=()=>{
 $('toolLoad').onclick=()=>{
   const r=read(toolsKey,[])[val('toolPresets')];if(!r)return msg('Выберите инструмент');
   const d=r.data;
+  $('toolPresetsFast').value=val('toolPresets');clearCam();
   if(d.mode)return loadOther(r);
   setMode('mill');sel.value=d.mat;sel.dispatchEvent(new Event('change'));
   $('toolType').value=d.toolType;onTool();setStrat(d.strat);syncStratButtons();
@@ -3111,6 +3146,27 @@ body.compact{padding:8px}
 .compact .card,.compact .pro .panel{padding:10px;margin:6px 0}
 .compact .grid{grid-template-columns:1fr}
 .compact .stack,.compact .fields{gap:8px}
+#startBar{display:none}
+.compact #mMill .res>.hint,.compact #mMill .res .tile:has(:is(#oQ,#oTime,#oAp,#oAe,#oHm)),.compact :is(#dReset,#cReset,#qReset,#bReset,#tReset){display:none}
+.compact #mMill .res .small{grid-template-columns:repeat(2,minmax(0,1fr))}
+.compact #startBar{display:grid;grid-template-columns:1fr 1.2fr 1fr;gap:8px;align-items:end;margin:10px 0}
+#startBar label{min-width:0;margin:0;font-size:10px;letter-spacing:.04em}
+#startBar select,#startBar input{width:100%;margin-top:5px;text-transform:none;letter-spacing:normal}
+#rpmAdvice{font-weight:600;margin-top:5px;font-size:14px}
+#rpmAdvice.problem{color:var(--bad)}
+#camEditor>summary{cursor:pointer;font-weight:600}
+#camEditor[open]>summary{margin-bottom:10px}
+#spindle #resetScope{width:auto;font-size:13px;min-height:34px;margin:0;padding:5px}
+.compact #moreTools>details:not([open]),.compact #machineProfile:not([open]),.compact .cdet,.compact .resbar,.compact #camAuto,.compact #resetMan,.compact #resetApAe,.compact .res:not(.showPower) .power,.compact #actions{display:none}
+.compact #camDock{position:fixed;left:50%;transform:translateX(-50%);bottom:0;z-index:25;width:min(100%,696px);display:flex;align-items:center;gap:8px;background:var(--surface);padding:8px 8px calc(8px + env(safe-area-inset-bottom));border-top:1px solid var(--border)}
+.compact #camDock .flex{margin:0;flex-wrap:nowrap;gap:3px}
+.compact #camDock button{font-size:13px;min-height:40px;padding:6px;white-space:nowrap;margin:0}
+.compact #camDock #allCAM{flex:1}
+.compact:not(.padded){padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+.compact #notice{bottom:74px}
+.compact.padded #camDock{display:none}
+.compact #camPack{margin:5px 0}
+.compact #camPack summary{cursor:pointer}
 #levelPanel{margin:8px 0 12px}
 #levelPanel button{min-height:38px;font-size:clamp(11px,3.55vw,14px)}
 #levelHint{margin-top:5px;font-size:13px;color:var(--fg-dim)}
@@ -3151,9 +3207,7 @@ body.compact{padding:8px}
 <div class="pair" id="camRatios"></div><p>Авто от XY по долям из примера. Доли не учитывают допустимое осевое врезание и угол рампы конкретной фрезы.</p><button id="camExample">Как на скриншоте · 60% / 10% / 10%</button>
 <p>Step down и Step over перенесите, если задаёте эти параметры в инструменте. Угол входа, диаметр спирали, вращение и проценты переходов зависят от траектории и инструмента.</p>
 </details>`;
-const jump=document.createElement('button');
-jump.textContent='В SolidCAM ↓';jump.className='primary';
-jump.onclick=()=>visit('solidcam');$('actions').prepend(jump);
+
 const camFields=['camFinish','camZ','camRamp','camFinishS','camRampS'];
 const camNames=['Подача в XY','Чистовая XY','По оси Z','Ramp feed','Spin rate','Spin finish','Ramp spin','Step down (ap)','Step over (ae)'];
 const camIds=['camXY',...camFields.slice(0,3),'camS',...camFields.slice(3),'camAp','camAe'];
@@ -3222,7 +3276,7 @@ function editCam(i){
 }
 function renderCam(){
   const s=millState;
-  jump.hidden=curMode()!=='mill';
+
   camUnits.forEach((u,g)=>[0,1].forEach(j=>{
     const b=$('camMode'+g+j);b.classList.toggle('on',j===u);b.setAttribute('aria-pressed',String(j===u));
   }));
@@ -3238,8 +3292,8 @@ function renderCam(){
   const raw=[s?.F,...extra,s?.n,...spins,num('ap'),num('ae')];
   camIds.forEach((id,i)=>{
     const el=$(id),n=raw[i],factor=camFactor(i);
-    const bad=n!=null&&(!(n>0)||n>(i<4?num('vfMax'):i<7?num('nMax'):Infinity));
-    if(bad)issues.push(camNames[i]+' вне допустимого диапазона.');
+    const bad=n!=null&&(!(n>0)||n>(i<4?num('vfMax'):i<7?nRec():Infinity));
+    if(bad)issues.push(camNames[i]+(i>=4&&i<7&&n>nRec()?' выше предела '+nf(nRec())+' об/мин.':' вне допустимого диапазона.'));
     el.classList.toggle('err',bad);
     el.disabled=!s&&i<7;
     if(document.activeElement!==el)el.value=n!=null&&Number.isFinite(n*factor)&&(!el.disabled)?rounded(n*factor,i<4&&camUnits[0]?7:i>=4&&i<7&&!camUnits[1]?0:3):'';
@@ -3259,8 +3313,8 @@ for(const id of ['mat','toolType','grade','dia','z'])$(id).addEventListener('cha
 const pack=document.createElement('div');
 pack.className='panel';pack.id='camPack';
 $('actions').after(pack);
-pack.innerHTML=`<div class="flex"><button id="toSolid">SolidCAM</button><button id="toNX">NX CAM</button></div>
-<button class="primary" style="width:100%" id="allCAM">Скопировать все значения</button>
+pack.innerHTML=`<div id="camDock"><div class="flex"><button id="toSolid">SolidCAM</button><button id="toNX">NX CAM</button></div>
+<button class="primary" style="width:100%" id="allCAM">Скопировать все значения</button></div>
 <details id="camList"><summary>Поля и порядок вставки</summary>
 <small>Текст для переноса вручную. Нажмите на строку, чтобы скопировать одно число.</small>
 <div id="camPreview"></div><button id="numbersCAM">Только числа по строкам</button></details>
@@ -3308,28 +3362,36 @@ async function copyPack(str){
   try{await navigator.clipboard.writeText(str);msg('Скопировано')}
   catch{const box=$('manualCopy');box.hidden=false;box.value=str;box.focus();box.select()}
 }
+const camEditor=document.createElement('details');
+camEditor.className='card';camEditor.id='camEditor';
+camEditor.innerHTML='<summary>Посмотреть и изменить параметры CAM</summary>';
+cam.before(camEditor);camEditor.append(cam);
 function setCompact(on){
+  camEditor.open=!on;
+  if(on)for(const d of document.querySelectorAll('.wdet'))d.open=!!d.querySelector('.bad');
   document.body.classList.toggle('compact',on);
-  $('compactBtn').textContent=on?'Полный вид':'Компактно';
+  $('compactBtn').textContent=on?'Расширенный':'Рабочий вид';
   $('compactBtn').setAttribute('aria-pressed',String(on));
   save('szm.compact',on);
 }
 $('compactBtn').onclick=()=>setCompact(!document.body.classList.contains('compact'));
-setCompact(location.hash==='#compact'||read('szm.compact',false));
+setCompact(location.hash==='#compact'||read('szm.compact',true));
 function refreshPack(){
   const m=curMode();
   pack.hidden=!BAR[m]||m==='ball'&&bOp==='ra';
   if(pack.hidden)return;
   $('manualCopy').hidden=true;
   $('toSolid').classList.toggle('on',!nx);$('toNX').classList.toggle('on',nx);
-  copyBelow.textContent='Скопировать всё · '+(nx?'NX CAM':'SolidCAM');
+
+  camEditor.querySelector('summary').textContent='Изменить параметры '+(nx?'NX CAM':'SolidCAM');
   $('camRows').parentElement.querySelector('strong').textContent=nx?'В NX CAM':'В SolidCAM';
-  jump.textContent=nx?'В NX CAM ↓':'В SolidCAM ↓';
+
   camIds.forEach((id,i)=>{$(id).previousElementSibling.firstChild.nodeValue=nx?nxNames[i]:camNames[i]});
   const rows=packRows(),error=m==='mill'&&$('camBad').textContent;
   const blocked=$('copySF').disabled||!!error||rows.some(([,v])=>!v||!Number.isFinite(Number(v)));
+  $('allCAM').textContent=blocked?'Проверьте режим':'Копировать · '+(nx?'NX':'SolidCAM');
   $('packError').textContent=blocked?error||'Проверьте параметры и предупреждения перед копированием.':'';
-  copyBelow.disabled=$('allCAM').disabled=$('numbersCAM').disabled=blocked;
+  $('allCAM').disabled=$('numbersCAM').disabled=blocked;
   $('camPreview').replaceChildren();
   rows.forEach(([name,v,u])=>{
     const b=document.createElement('button');b.style.cssText='display:flex;justify-content:space-between;width:100%;margin:4px 0;gap:6px';
@@ -3341,23 +3403,24 @@ function refreshPack(){
   $('allCAM').onclick=()=>copyPack([title,...rows.map(([k,v,u])=>[k,v,u].join('\t'))].join('\n'));
   $('numbersCAM').onclick=()=>copyPack(rows.map(r=>r[1]).join('\n'));
 }
-function destination(v){nx=v;save('szm.nx',nx);refreshPack();$('camList').open=true}
+function destination(v){nx=v;save('szm.nx',nx);refreshPack()}
 $('toSolid').onclick=()=>destination(false);
 $('toNX').onclick=()=>destination(true);
-const copyBelow=document.createElement('button');
-copyBelow.textContent='Скопировать все значения';copyBelow.className='primary';copyBelow.style.width='100%';
-$('camRows').after(copyBelow);
-copyBelow.onclick=()=>{refreshPack();$('allCAM').click()};
-
 const transferPanel=document.createElement('div');
 transferPanel.className='pro';transferPanel.id='transferPanel';
-statusLine.before(transferPanel);
+$('statusLine').before(transferPanel);
 transferPanel.append($('statusLine'),$('spindle'),$('actions'),pack);
+$('statusLine').after(Object.assign(document.createElement('button'),{id:'loadInfo'}));
+$('loadInfo').onclick=()=>{
+  if(curMode()==='mill')return visit('compare');
+  const res=$(MODES[curMode()]).querySelector('.res');
+  res.classList.toggle('showPower');res.scrollIntoView({block:'center'});
+};
 const levelPanel=document.createElement('div');
 levelPanel.id='levelPanel';
 levelPanel.innerHTML='<div class="seg" id="cutLevel" role="group" aria-label="Режим обработки">'+
   cuttingLevels.map(([name,k])=>'<button type="button" data-v="'+k+'">'+name+'</button>').join('')+
-  '</div><div id="levelHint"></div>';
+  '</div><div id="levelHint"></div><div id="rpmAdvice"></div>';
 transferPanel.before(levelPanel);
 segInit('cutLevel',v=>{
   const m=curMode();
@@ -3377,6 +3440,14 @@ function layoutOperation(m,section){
   for(const b of $('cutLevel').children)b.setAttribute('aria-pressed',String(Number(b.dataset.v)===k));
   const manual=num(cfg.S[1])>0||cfg.F&&num(cfg.F[1])>0||m==='mill'&&camFields.some(id=>camValues[id]!=null);
   const per=m==='drill'||m==='ream'||m==='chamfer'&&cOp==='csink'?'мм/об':'мм/зуб';
+  const n=pn(cfg.S[0]);
+  const limit=nRec();
+  const source=m==='mill'&&num('catVc')>0?'По Vc каталога':'По Vc и Ø';
+  const actual=num(cfg.S[1])?'вручную ':n===limit?(num('nMax')<num('nWork')?'предел станка ':'предел S '):'итог ';
+  $('rpmAdvice').textContent=n?source+' '+nf(toolRPM[m])+(n!==toolRPM[m]||num(cfg.S[1])?' → '+actual+nf(n):'')+' об/мин':'Проверьте параметры';
+  if(n&&num('nWork')>num('nMax')&&n!==limit)$('rpmAdvice').textContent+=' · Предел станка '+nf(limit);
+  if(n>limit)$('rpmAdvice').textContent+=' · Выше предела '+nf(limit);
+  $('rpmAdvice').className=n>limit?'problem':'';
   $('levelHint').className=k>1?'problem':'';
   $('levelHint').textContent=(m==='tap'?'Обороты '+nf(k*100)+'% · шаг не меняется':'Обороты и подача ('+per+') · '+nf(k*100)+'%')+
     (k>1?' · Учитывается предел S. Сверьте с каталогом.':'')+
@@ -3390,11 +3461,25 @@ function resetSF(m){
   if(m in feedBoost)feedBoost[m]=false;
 }
 $('boostFeed').onchange=()=>{const m=curMode();feedBoost[m]=$('boostFeed').checked;CALCS[m]();display()};
-$('autoSF').onclick=()=>{const m=curMode();resetSF(m);CALCS[m]();display()};
+$('autoSF').onclick=()=>{
+  const m=curMode(),scope=val('resetScope'),cfg=EDIT[m];
+  if(scope==='s'){
+    $(cfg.S[1]).value='';
+    $(cfg.S[1]).dispatchEvent(new Event('input'));
+    if(m==='mill')camValues.camFinishS=camValues.camRampS=null;
+  }else if(scope==='f'){
+    if(cfg.F)$(cfg.F[1]).value='';
+    if(m==='mill')camValues.camFinish=camValues.camZ=camValues.camRamp=null;
+  }else{
+    resetSF(m);
+    if(scope==='all'&&m==='mill'&&!tool().dove)$('resetApAe').click();
+  }
+  CALCS[m]();display();
+};
 for(const [id,k] of [['slower',0.95],['faster',1.05]]){
   $(id).onclick=()=>{
     const [out,input]=EDIT[curMode()].S;
-    setManual(input,Math.min(num('nMax'),rpm(pn(out)*k)),false);
+    setManual(input,Math.min(nRec(),rpm(pn(out)*k)),false);
   };
 }
 $('softFeed').onclick=()=>{
@@ -3411,16 +3496,20 @@ function showSpindle(m){
   $('boostFeed').checked=!!feedBoost[m];
   $('boostLabel').hidden=!(m==='mill'&&!tool().dove&&!num('catFz')||m==='ball')||!!(cfg.F&&num(cfg.F[1])>0);
   $('softFeed').hidden=!cfg.F;
+  const scope=$('resetScope');
+  scope.hidden=!cfg.F;
+  scope.options[3].hidden=m!=='mill'||tool().dove;
+  if(!cfg.F||scope.selectedOptions[0]?.hidden)scope.value='both';
   $('slower').disabled=$('softFeed').disabled=!n;
-  $('faster').disabled=!n||n>=num('nMax');
+  $('faster').disabled=!n||n>=nRec();
   $('speedNow').textContent=(manual?'Вручную':'Авто')+' · '+(n?nf(n):'—')+' об/мин';
   const lines=[];
   if(n){
     const vc=pn(out.slice(0,-1)+'Vc');
     const D=m==='chamfer'?pn('cDe'):m==='ball'?pn('bDe'):num(({mill:'dia',thread:'td',tap:'kD',ream:'qD',drill:'dD'})[m]);
-    lines.push('Ø '+D+' мм','Vc '+vc+' м/мин');
+    lines.push('Ø '+D+' мм','Vc факт. '+vc+' м/мин');
     if(manual)lines.push($(input).placeholder);
-    else if(n===nRec())lines.push('Предел авто S');
+    else if(n===nRec())lines.push('Предел S');
     if(cfg.F){
       const id=cfg.F[1],el=$(id),auto=Number(el.dataset.auto);
       const per=num(id)>0?num(id)/(feedMode(id)==='F'?Number(el.dataset.k):1):auto;
@@ -3460,9 +3549,17 @@ function display(){
   $('toolCutLen').parentElement.hidden=m!=='mill';
   library.querySelector('summary').textContent='Мои инструменты · '+modeSel.selectedOptions[0].textContent;
   $('favTool').textContent=read(toolsKey,[])[val('toolPresets')]?.favorite?'★ Убрать звезду':'☆ В избранное';
-  const invalid=!!(warning||unsafe||profileError()||ids&&(!pn(ids[0])||!pn(ids[1])));
+  const over=ids&&pn(ids[0])>nRec();
+  const invalid=!!(over||warning||unsafe||profileError()||ids&&(!pn(ids[0])||!pn(ids[1])));
   $('statusLine').className=invalid?'problem':'';
-  $('statusLine').textContent=(val('machineName')||'Станок без имени')+' · '+(profileError()||warning?.textContent||(unsafe?'Проверьте режим':mat().name));
+  $('statusLine').textContent=(val('machineName')||'Станок без имени')+' · '+(profileError()||(over?'Обороты выше предела '+nf(nRec())+'. Верните авто или снизьте S.':'')||warning?.textContent||(unsafe?'Проверьте режим':mat().name));
+  const power=ids&&ids[2]?pn(ids[2]):0;
+  $('loadInfo').hidden=!power;
+  if(power){
+    const percent=power/machinePower(pn(ids[0]))*100;
+    $('loadInfo').textContent='Загрузка S1 · '+nf(percent)+'%';
+    $('loadInfo').style.color=percent>100?'var(--bad)':percent>=80?'var(--warn)':'var(--ok)';
+  }
   $('actions').hidden=!ids||m==='ball'&&bOp==='ra';
   $('copySF').disabled=invalid;$('logMode').disabled=invalid;
   $('compare').hidden=m!=='mill';
