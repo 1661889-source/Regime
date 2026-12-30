@@ -254,7 +254,7 @@ details[id],#cut{scroll-margin-top:64px}
 body.padded{padding-bottom:260px}
 @media(min-width:700px){.pro .menuGrid{grid-template-columns:repeat(4,1fr)}.pro .pair{grid-template-columns:repeat(3,minmax(0,1fr))}}
 </style>
-<div class="szm"><strong>SZM <em>CNC</em></strong><button id="theme">Тема</button><button id="navBtn">☰ Меню</button></div>
+<div class="szm"><strong>SZM <em>CNC</em></strong><button id="compactBtn">Компактно</button><button id="theme">Тема</button><button id="navBtn">☰ Меню</button></div>
 <div class="pro" id="navBox" hidden>
 <div class="menuGrid">
 <a href="../center-calc/Centr.html">Центр и Z</a>
@@ -3047,6 +3047,25 @@ cam.className='pro card';cam.id='solidcam';
 document.querySelector('#mMill .stack .card').after(cam);
 cam.innerHTML=`
 <style>
+body.compact{padding:8px}
+.compact .wrap{max-width:680px}
+.compact .wrap>h1,.compact .wrap>.sub,.compact #visual,.compact #quick,.compact .top .legend,.compact #mode,.compact .exp,.compact #nInfo,.compact .toprow>div:not(:first-child),.compact .toprow>div:first-child>.pro,.compact .fields .hint:not(.problem),.compact #actions button:not(.primary){display:none}
+.compact #modeSel{display:block}
+.compact #mbar:not([hidden]){display:flex}
+.compact .top,.compact .toprow{display:block;min-width:0;margin:6px 0}
+.compact .top{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:end}
+.compact .toprow{margin:0}
+.compact .top>div{min-width:0}
+.compact .card,.compact .pro .panel{padding:10px;margin:6px 0}
+.compact .grid{grid-template-columns:1fr}
+.compact .stack,.compact .fields{gap:8px}
+.compact #actions{margin:3px 0}
+.compact #camPack>.flex{margin-top:0}
+.compact #camPack summary{min-height:32px;padding:5px}
+.compact #camPack details{margin-bottom:0}
+.compact .szm button{padding:5px;font-size:13px}
+.compact .szm strong{font-size:17px}
+.compact #packError:empty{display:none}
 #solidcam{margin:0;scroll-margin-top:62px;border-color:var(--accent)}
 #solidcam .tog{display:flex;gap:4px;margin:6px 0}
 #solidcam .tog button{flex:1;padding:6px 2px;font-size:13px}
@@ -3225,6 +3244,14 @@ async function copyPack(str){
   try{await navigator.clipboard.writeText(str);msg('Скопировано')}
   catch{const box=$('manualCopy');box.hidden=false;box.value=str;box.focus();box.select()}
 }
+function setCompact(on){
+  document.body.classList.toggle('compact',on);
+  $('compactBtn').textContent=on?'Полный вид':'Компактно';
+  $('compactBtn').setAttribute('aria-pressed',String(on));
+  save('szm.compact',on);
+}
+$('compactBtn').onclick=()=>setCompact(!document.body.classList.contains('compact'));
+setCompact(location.hash==='#compact'||read('szm.compact',false));
 function refreshPack(){
   const m=curMode();
   pack.hidden=!BAR[m]||m==='ball'&&bOp==='ra';
