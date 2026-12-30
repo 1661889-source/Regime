@@ -3068,8 +3068,8 @@ cam.innerHTML=`
 <details><summary>Как заполнить остальные поля</summary>
 <p>XY и Spin rate берутся из расчёта. Введите свои числа для ручной настройки. Очистите поле, чтобы вернуть автоматический расчёт.</p>
 <p>Spin finish и Ramp spin оставьте пустыми, если отдельные обороты отключены. Для Z используются основные обороты. Для чистовой и наклонного входа используются их отдельные обороты, если они заданы.</p>
-<p>Кнопка ниже пересчитает чистовую XY, Z и Ramp feed от текущей подачи XY в мм/мин по долям из примера. Применяйте только для подходящей операции. Проверьте возможность осевого врезания и ограничения фрезы.</p>
-<button id="camExample">Как на скриншоте · 60% / 10% / 10%</button>
+<p>Чистовая XY, Z и Ramp feed автоматически пересчитываются от XY. Ручной ввод заменяет авто до очистки поля. Применяйте только для подходящей операции. Проверьте возможность осевого врезания и ограничения фрезы.</p>
+<div class="pair" id="camRatios"></div><p>Авто от XY по долям из примера. Доли не учитывают допустимое осевое врезание и угол рампы конкретной фрезы.</p><button id="camExample">Как на скриншоте · 60% / 10% / 10%</button>
 <p>Step down и Step over перенесите, если задаёте эти параметры в инструменте. Угол входа, диаметр спирали, вращение и проценты переходов зависят от траектории и инструмента.</p>
 </details>`;
 const jump=document.createElement('button');
@@ -3104,6 +3104,14 @@ camNames.forEach((name,i)=>{
   $(id).onblur=()=>renderCam();
 });
 const camValues=read('szm.solidcam',{});
+const camPercent=read('szm.camPercent',[60,10,10]);
+camPercent.forEach((v,i)=>{
+  const label=document.createElement('label');
+  label.textContent=['Чистовая, % XY','Z, % XY','Ramp, % XY'][i];
+  const input=document.createElement('input');input.type='number';input.min='0.1';input.max='100';input.step='any';input.value=v;input.id='camPct'+i;
+  input.oninput=()=>{camPercent[i]=input.value===''?null:+input.value;save('szm.camPercent',camPercent);renderCam()};
+  label.append(input);$('camRatios').append(label);
+});
 const rounded=(v,d=6)=>String(+v.toFixed(d));
 function camFactor(i){
   if(i>=7)return 1;
@@ -3139,7 +3147,10 @@ function renderCam(){
   const issues=[];
   if(!s||s.errors.length)issues.push('Проверьте предупреждения расчёта.');
   if(['sMan','fzMan'].some(k=>val(k)!==''&&num(k)<=0))issues.push('S и подача должны быть больше нуля.');
-  const raw=[s?.F,camValues.camFinish,camValues.camZ,camValues.camRamp,s?.n,camValues.camFinishS,camValues.camRampS,num('ap'),num('ae')];
+  if(camPercent.some(v=>!(v>0&&v<=100)))issues.push('Доли подачи должны быть больше 0 и не больше 100%.');
+  const extra=camFields.slice(0,3).map((id,i)=>camValues[id]??(s&&camPercent[i]>0?s.F*camPercent[i]/100:null));
+  camFields.slice(0,3).forEach((id,i)=>$(id).previousElementSibling.querySelector('small').textContent=camValues[id]==null?'Авто · '+camPercent[i]+'% XY':'Вручную · очистите для авто');
+  const raw=[s?.F,...extra,s?.n,camValues.camFinishS,camValues.camRampS,num('ap'),num('ae')];
   camIds.forEach((id,i)=>{
     const el=$(id),n=raw[i],factor=camFactor(i);
     const bad=n!=null&&(!(n>0)||n>(i<4?num('vfMax'):i<7?num('nMax'):Infinity));
@@ -3155,8 +3166,8 @@ function renderCam(){
 function clearCam(){for(const id of camFields)camValues[id]=null;save('szm.solidcam',camValues)}
 $('camAuto').onclick=()=>{clearCam();$('resetMan').click();$('resetApAe').click();renderCam()};
 $('camExample').onclick=()=>{
-  const F=millState.F;
-  Object.assign(camValues,{camFinish:F*.6,camZ:F*.1,camRamp:F*.1});save('szm.solidcam',camValues);renderCam();
+  camPercent.splice(0,3,60,10,10);camPercent.forEach((v,i)=>$('camPct'+i).value=v);save('szm.camPercent',camPercent);
+  for(const id of camFields.slice(0,3))camValues[id]=null;save('szm.solidcam',camValues);renderCam();
 };
 for(const id of ['mat','toolType','grade','dia','z'])$(id).addEventListener('change',()=>{clearCam();renderCam()});
 
