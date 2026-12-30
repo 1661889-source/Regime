@@ -1202,7 +1202,7 @@ function nRec(cn, ld){
   recWhy=why.join(', ');
   return Math.floor(w);
 }
-function recNote(nLim){ const nMax=num('nMax')||12000; return nLim<nMax ? ` Рекомендуемые обороты ${nf(nLim)} (${recWhy}). Станок даёт до ${nf(nMax)} — если нет вибрации, поднимите вручную в плитке «Обороты S».` : ''; }
+function recNote(nLim){ const nMax=num('nMax')||12000; return nLim<nMax ? ` Предел авто S ${nf(nLim)} (${recWhy}). Станок даёт до ${nf(nMax)} — если нет вибрации, поднимите вручную в плитке «Обороты S».` : ''; }
 // Допустимая непрерывная мощность: если паспортной кривой нет, возвращаем заданную S1.
 function escapeText(v){return String(v).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));}
 // Некорректный ввод никогда не оставляет прежние результаты или копируемый G-код.
@@ -1223,7 +1223,12 @@ function machinePower(n){
 function fixtureK(){ return Math.min(1,Math.max(0.3,parseFloat($('clamp').value)||1)); }
 const feedBoost={mill:false,ball:false};
 function rpm(n){return Math.max(1,Math.round(n))}
-function fixtureAutoN(n){ return rpm(n*Math.sqrt(fixtureK())); }
+const cuttingLevels=[['Щадящий',0.85],['Нормальный',1],['Агрессивный',1.1]];
+const selectedLevel={};
+function levelFactor(mode){return selectedLevel[mode]??1}
+function fixtureAutoN(n,mode){
+  return rpm(Math.min(nRec(),n*Math.sqrt(fixtureK())*levelFactor(mode)));
+}
 function fixtureInfo(W){
   const k=fixtureK();
   if(k>=0.999) return;
@@ -1248,7 +1253,7 @@ function machineWarnings(W,n,F,P,opts={}){
   return n>nMax+0.1 || F>vfMax+0.1 || (opts.ap && len>0 && opts.ap>len) || (opts.ae && opts.D && opts.ae>opts.D+0.001);
 }
 function scaledVc(vc){ return vc*(Math.max(1,num('vcScale')||100)/100); }
-function scaledFeed(f){ return f*(Math.max(1,num('fzScale')||100)/100); }
+function scaledFeed(f,mode){ return f*levelFactor(mode)*(Math.max(1,num('fzScale')||100)/100); }
 // HSS: независимые консервативные отправные значения, не каталог конкретной фрезы.
 const HSS_BASE={P:[32,38,38,0.045],M:[18,23,23,0.025],K:[25,30,30,0.04],N:[90,120,130,0.07],S:[10,12,12,0.018]};
 // ручная подача: на зуб/оборот или минутная F; k — множитель перевода (n·z, n или с поправкой резьбы)
@@ -1347,7 +1352,8 @@ function calc(){
   let n = vc*1000/(Math.PI*D), capped=false;
   const nLim=nRec(g[0].startsWith('cn'), ld);
   if(n>nLim){ n=nLim; capped=true; }
-  n=fixtureAutoN(n);
+  const baseN=n*Math.sqrt(fixtureK());
+  n=fixtureAutoN(n,'mill');
   const nAuto = n;
   const sMan = num('sMan');
   if(sMan>0){ n=rpm(sMan); capped = sMan>nMax; }
@@ -1381,7 +1387,7 @@ function calc(){
     }
   }
   if(hss) fz=hssData[3]*Math.pow(Math.min(Math.max(D,2),25)/10,0.65)*Math.min(thin,1.3)*kAx;
-  fz = scaledFeed((num('catFz')>0 ? num('catFz') : fz*(hss?1:gk[1]))*(1+k.fz/100));
+  fz = scaledFeed((num('catFz')>0 ? num('catFz') : fz*(hss?1:gk[1]))*(1+k.fz/100),'mill');
   let ldf = ldFactor(ld); if(ldf<1 && ap/D<0.5) ldf = 1-(1-ldf)*0.6; fz*=ldf;
   // Слабый зажим: не компенсируем меньшие ap/ae ростом fz.
   // Только для автоматической рекомендации; заданная вручную fz сохраняется.
@@ -1426,7 +1432,7 @@ function calc(){
   if(sMan>0) W.push(['info',`Обороты заданы вручную: ${nf(n)} вместо ${nf(nAuto)} об/мин. Vc = ${nf(vcFact)} м/мин.`]);
   if(fzMan>0) W.push(['info',`fz задана вручную: ${fzMan.toFixed(3)} вместо ${fzAuto.toFixed(3)} мм/зуб.`]);
   if(sMan>nMax) W.push(['bad',`S ${nf(sMan)} превышает паспортный максимум станка ${nf(nMax)}. Не запускать.`]);
-  else if(capped && !(sMan>0)) W.push(['info',`Обороты ${nf(nLim)}: табличная Vc ${nf(vc)} м/мин на Ø${D} не достигается. Добирайте производительность подачей и ap/ae.`+recNote(nLim)]);
+  else if(capped && !(sMan>0)) W.push(['info',`Обороты ${nf(n)}: табличная Vc ${nf(vc)} м/мин на Ø${D} не достигается. Добирайте производительность подачей и ap/ae.`+recNote(nLim)]);
   if(fcap) W.push(['bad',`Подача F ${nf(F)} превышает максимум станка ${nf(vfMax)}. fz сохранена; для работы снизьте S или fz.`]);
   const fitPower=machinePower(n)*0.9;
   const fitBtn=` <button type="button" class="btn fitP" data-k="${(fitPower/P).toFixed(4)}">Подогнать ap под ${nf(fitPower,1)} кВт</button>`;
@@ -1456,8 +1462,8 @@ function calc(){
   if(num('catVc')>0||num('catFz')>0) W.push(['info',`Каталог ${escapeText($('toolMaker').value||'производитель не указан')} ${escapeText($('toolSeries').value||'')}: исходные Vc/fz с поправками станка.`]);
   W.push(['info',`<b>${m.name}</b>: ${m.note}`]);
   const finishVc=hss ? hssData[2]*m.vc.rough/vcRef : (t.idx ? m.vc.rough*IDX_VC[m.iso]*1.15 : m.vc.finish)*gk[0];
-  const finishN=sMan>0||num('catVc')>0||strat==='finish'?n:fixtureAutoN(Math.min(nLim,scaledVc(finishVc)*1000/(Math.PI*D)));
-  millState={D,z,ld,ap,ae,n,finishN,F,P,eta,hm,kc,vcFact,fz,mc:num('mcOverride')||m.mc,errors:W.filter(w=>w[0]==='bad').map(w=>w[1])};
+  const finishN=sMan>0||num('catVc')>0||strat==='finish'?n:fixtureAutoN(Math.min(nLim,scaledVc(finishVc)*1000/(Math.PI*D)),'mill');
+  millState={D,z,ld,ap,ae,n,baseN,baseFz:fzAuto/levelFactor('mill'),finishN,F,P,eta,hm,kc,vcFact,fz,mc:num('mcOverride')||m.mc,errors:W.filter(w=>w[0]==='bad').map(w=>w[1])};
   $('warns').innerHTML=W.map(w=>`<div class="${w[0]}">${w[1]}</div>`).join('');
 
   document.querySelectorAll('#matTable tr[data-id]').forEach(tr=>tr.classList.toggle('sel', tr.dataset.id===m.id));
@@ -1584,7 +1590,7 @@ function dCalc(){
   else if(type==='hssco'){ vc=d.hss*(c==='M'||c==='M2'?1.4:1.25); f=hssF; }
   else if(type==='udrill'){ vc=d.uv; f=d.uf; if(D<14) W.push(['bad','Корпусные сверла начинаются примерно с Ø14.']); }
   else { vc=d.vcE*0.8; f=(c==='AL'||c==='BR'?0.08:0.06)*Math.min(Math.max(D/10,0.6),1.5); }
-  vc=scaledVc(vc*gk[0]); f=scaledFeed(f*gk[1]);
+  vc=scaledVc(vc*gk[0]); f=scaledFeed(f*gk[1],'drill');
 
   // глубина и цикл
   let k=1;
@@ -1601,7 +1607,7 @@ function dCalc(){
 
   const nLim=nRec($('dGrade').value==='cn', 0);
   let n=vc*1000/(Math.PI*D), capped=false; if(n>nLim){ n=nLim; capped=true; }
-  n=fixtureAutoN(n);
+  n=fixtureAutoN(n,'drill');
   const nAuto=n, fAuto=f;
   const sM=num('dSMan');
   if(sM>0) n=rpm(sM);
@@ -1632,7 +1638,7 @@ function dCalc(){
 
   if(sM>0) W.unshift(['info',`Обороты заданы вручную: ${nf(n)} вместо ${nf(nAuto)}.`]);
   if(fM>0) W.unshift(['info',`Подача задана вручную: ${fM.toFixed(3)} вместо ${fAuto.toFixed(3)} мм/об.`]);
-  if(capped && !(sM>0)) W.push(['info',`Обороты ${nf(nLim)} — Vc ниже табличной.`+recNote(nLim)]);
+  if(capped && !(sM>0)) W.push(['info',`Обороты ${nf(n)} — Vc ниже табличной.`+recNote(nLim)]);
   if(fcap) W.push(['bad',`Подача упёрлась в ${nf(vfMax)} мм/мин.`]);
   if(P>pS2) W.push(['bad',`Не хватит мощности (${nf(P,1)} кВт). Снизьте подачу или сверлите меньшим Ø с рассверливанием.`]);
   else if(P>pS1) W.push(['','Выше длительной мощности — допустимо на коротких отверстиях.']);
@@ -1687,13 +1693,13 @@ function tCalc(){
   }
   const nMax=num('nMax')||12000, W=[];
   let vc=scaledVc(tv[0]*gk[0]*(type==='idx'?1.15:1));
-  let fz=scaledFeed(tv[1]*Math.min(1,Math.max(0.3,d/12))*gk[1]*(type==='multi'?1:1.3));
+  let fz=scaledFeed(tv[1]*Math.min(1,Math.max(0.3,d/12))*gk[1]*(type==='multi'?1:1.3),'thread');
   let passes=tPasses(c,P) + ($('tGrade').value==='cn'?1:0) - (type==='single'?1:0);
   passes=Math.max(1,passes);
   if(type==='multi' && L>2*d) passes+=1;
   const nLim=nRec($('tGrade').value==='cn', 0);
   let n=vc*1000/(Math.PI*d), capped=false; if(n>nLim){ n=nLim; capped=true; }
-  n=fixtureAutoN(n);
+  n=fixtureAutoN(n,'thread');
   const nAuto=n, fzAuto=fz, pAuto=passes;
   const sM=num('tSMan'), pM=Math.round(num('tPassMan'));
   if(sM>0) n=rpm(sM); if(pM>0) passes=pM;
@@ -1763,7 +1769,7 @@ function tCalc(){
 
 
   if(sM>0) W.push(['info',`Обороты заданы вручную: ${nf(n)} вместо ${nf(nAuto)}.`]);
-  if(capped && !(sM>0)) W.push(['info',`Обороты ${nf(nLim)}.`+recNote(nLim)]);
+  if(capped && !(sM>0)) W.push(['info',`Обороты ${nf(n)}.`+recNote(nLim)]);
   if(tKind==='in' && d >= D-1.0825*P) W.push(['bad',`Фреза Ø${d} не войдёт в отверстие под резьбу (≈ Ø${nf(D-1.0825*P,2)}).`]);
   else if(tKind==='in' && d > 0.8*D) W.push(['',`Фреза больше 0,8·D — мало места, большая дуга контакта. Лучше ≤ 0,75·D.`]);
   if(type==='idx' && d<16) W.push(['','Пластинчатые резьбофрезы обычно от Ø16.']);
@@ -1863,9 +1869,9 @@ function cCalc(){
     vc = (t==='ci' ? m.vc.finish*0.9 : m.vc.finish*0.85) * gk[0];
     fz = (t==='ci' ? 0.08 : 0.04*Math.pow(Math.min(Math.max(Dmax,3),20)/10,0.8)) * C_FZK[c] * gk[1];
     if(cOp==='deburr') fz*=1.2;
-    vc=scaledVc(vc); fz=scaledFeed(fz);
+    vc=scaledVc(vc); fz=scaledFeed(fz,'chamfer');
     let nA = vc*1000/(Math.PI*Math.max(De,0.5)), capped=false; if(nA>nLim){ nA=nLim; capped=true; }
-    nA=fixtureAutoN(nA);
+    nA=fixtureAutoN(nA,'chamfer');
     const sM=num('cSMan');
     n = sM>0 ? rpm(sM) : nA;
     const fzA=fz, fM=manFeed('cFMan', n*z, fzA); if(fM>0) fz=fM;
@@ -1889,7 +1895,7 @@ function cCalc(){
     ];
     if(Dtop>Dmax) W.push(['bad',`Фаска не помещается на инструмент: нужен Ø ${nf(Dtop,1)} на верхней кромке, а у фрезы ${nf(Dmax,1)}. Уменьшите запас вершины или возьмите фрезу больше.`]);
     if(tip===0 && tz<0.2) W.push(['','Острие режет с нулевой скоростью — дайте запас вершины 0,3–0,5 мм.']);
-    if(capped && !(sM>0)) W.push(['info',`Рабочий Ø ${nf(De,1)} мм мал — обороты ${nf(nLim)}, Vc ниже табличной.`+recNote(nLim)]);
+    if(capped && !(sM>0)) W.push(['info',`Рабочий Ø ${nf(De,1)} мм мал — обороты ${nf(n)}, Vc ниже табличной.`+recNote(nLim)]);
     if(sM>0) W.push(['info',`Обороты заданы вручную: ${nf(n)} вместо ${nf(nA)}.`]);
     if(fM>0) W.push(['info',`fz задана вручную.`]);
     if(cOp==='deburr') W.push(['info','Заусенцы: один проход, без СОЖ на чугуне и латуни. На алюминии подача может быть выше в 1,5–2 раза.']);
@@ -1902,9 +1908,9 @@ function cCalc(){
     else if(t==='cs'){ vc=CS_VC[c]*3*gk[0]; }
     else { vc=CS_VC[c]*gk[0]; }
     let f = (0.05 + 0.003*Dk) * C_FZK[c] * gk[1] * (t==='hss1'?1.2:1) * (t==='spot'?0.8:1);
-    vc=scaledVc(vc); f=scaledFeed(f);
+    vc=scaledVc(vc); f=scaledFeed(f,'chamfer');
     let nA = vc*1000/(Math.PI*Dk), capped=false; if(nA>nLim){ nA=nLim; capped=true; }
-    nA=fixtureAutoN(nA);
+    nA=fixtureAutoN(nA,'chamfer');
     const sM=num('cSMan');
     n = sM>0 ? rpm(sM) : nA;
     const fA=f, fM=manFeed('cFMan', n, fA); if(fM>0) f=fM;
@@ -1923,7 +1929,7 @@ function cCalc(){
     if(Dk>Dmax) W.push(['bad',`Ø зенковки ${nf(Dk,1)} больше инструмента (${nf(Dmax,1)}).`]);
     if(Dk<=hole) W.push(['bad','Ø зенковки должен быть больше отверстия.']);
     if(t==='hss3') W.push(['','Многозубая HSS дрожит: при вибрации снижайте обороты, подачу не снижайте. Однозубая с отверстием даёт чище.']);
-    if(capped && !(sM>0)) W.push(['info',`Обороты ${nf(nLim)}.`+recNote(nLim)]);
+    if(capped && !(sM>0)) W.push(['info',`Обороты ${nf(n)}.`+recNote(nLim)]);
     if(sM>0) W.push(['info',`Обороты заданы вручную: ${nf(n)} вместо ${nf(nA)}.`]);
     W.push(['info','Глубина Z считается от верха детали до острия зенковки (без притупления вершины). Если у зенковки срезана вершина — Z = −(Ø зенковки − Ø вершины)/2 / tg(α/2).']);
   }
@@ -1995,7 +2001,7 @@ function kCalc(){
   vc*=k;
   const nLim=nRec($('kGrade').value==='cn', 0);
   let n=vc*1000/(Math.PI*D); if(n>nLim) n=nLim;
-  n=fixtureAutoN(n);
+  n=fixtureAutoN(n,'tap');
   const nA=n, sM=num('kSMan'); if(sM>0) n=rpm(sM);
   $('kSMan').placeholder='авто '+nf(nA);
   const F=n*P, vcF=n*Math.PI*D/1000;
@@ -2078,10 +2084,10 @@ function qCalc(){
     if(!fine) W.push(['info','Черновая двухрезцовая: подача 0,3 мм/об — это 0,15 на каждый резец.']);
     if(ld>4 && ld<=6) W.push(['',`Вылет ${nf(ld,1)}×D: Vc ×0,8, f ×0,7.`]);
   }
-  vc=scaledVc(vc); f=scaledFeed(f);
+  vc=scaledVc(vc); f=scaledFeed(f,'ream');
   const nLim=nRec($('qGrade').value==='cn', qOp==='bore'?num('qLD'):0);
-  let n=vc*1000/(Math.PI*D); if(n>nLim){ n=nLim; W.push(['info',`Обороты ${nf(nLim)}.`+recNote(nLim)]); }
-  n=fixtureAutoN(n);
+  let n=vc*1000/(Math.PI*D); if(n>nLim){ n=nLim; W.push(['info',`Предел авто S ${nf(nLim)} об/мин.`]); }
+  n=fixtureAutoN(n,'ream');
   const nA=n, fA=f, sM=num('qSMan');
   if(sM>0) n=rpm(sM);
   const fM=manFeed('qFMan', n, fA); if(fM>0) f=fM;
@@ -2126,10 +2132,10 @@ function bCalc(){
     const vc=scaledVc(m.vc.finish*gk[0]);
     const nLim=nRec($('bGrade').value==='cn', 0);
     let n=vc*1000/(Math.PI*Math.max(De,0.1)), capped=false; if(n>nLim){ n=nLim; capped=true; }
-    n=fixtureAutoN(n);
+    n=fixtureAutoN(n,'ball');
     const nAuto=n; if(num('bSMan')>0) n=rpm(num('bSMan'));
     const thin=feedBoost.ball?Math.min(D/Math.max(De,0.01),2.5):1;
-    let fz=scaledFeed(m.ff*Math.pow(Math.min(Math.max(D,1),20)/10,0.8)*thin*gk[1]);
+    let fz=scaledFeed(m.ff*Math.pow(Math.min(Math.max(D,1),20)/10,0.8)*thin*gk[1],'ball');
     const fzAuto=fz, fManual=manFeed('bFzMan',n*z,fzAuto); if(fManual>0) fz=fManual;
     const F=n*z*fz, vcF=n*Math.PI*De/1000;
     const hSafe=Math.min(h,D);
@@ -2138,7 +2144,7 @@ function bCalc(){
     const hf=fz*fz/(4*D)*1000;
     $('bN').textContent=nf(n); $('bF').textContent=nf(F); $('bDe').textContent=nf(De,2); $('bVc').textContent=nf(vcF);
     $('bFz').textContent=fz.toFixed(3); $('bAe').textContent=nf(ae,3); $('bRa').textContent=nf(h*1000/4,2); $('bHf').textContent=nf(hf,2);
-    if(capped && !(num('bSMan')>0)) W.push(['info',`Рабочий Ø ${nf(De,2)} мм — обороты ${nf(nLim)}, фактическая Vc ${nf(vcF)} м/мин ниже табличной ${nf(vc)}.`]);
+    if(capped && !(num('bSMan')>0)) W.push(['info',`Рабочий Ø ${nf(De,2)} мм — обороты ${nf(n)}, фактическая Vc ${nf(vcF)} м/мин ниже табличной ${nf(vc)}.`]);
     if(sl<10 && ap<0.1*D) W.push(['','Пологая поверхность и малая ap: режет почти центр шара, где скорость близка к нулю. Наклоните деталь на 10–15° или фрезеруйте с подъёмом.']);
     if(thin>1.05 && !fManual) W.push(['info',`Утонение стружки на малой глубине: fz поднята ×${nf(thin,2)}.`]);
     if(hf>num('bH')) W.push(['',`Гребешок от подачи (${nf(hf,1)} мкм) больше заданного — уменьшите fz.`]);
@@ -2939,19 +2945,20 @@ function variants(){
   const loads=[['Мощность привода',P,machinePower(n),'кВт'],['Обороты',n,num('nMax'),'об/мин'],['Подача',F,num('vfMax'),'мм/мин'],['Момент привода',torque,limit,'Н·м']];
   box.innerHTML=loads.map(([k,a,b,u])=>line(k,format(a,1)+' '+u+(b?' · '+format(a/b*100,0)+'%':' · нет лимита'))+(b?'<progress aria-label="'+k+'" max="100" class="'+(a>b?'hot':'')+'" value="'+Math.min(a/b*100,100)+'"></progress>':'')).join('')
     +line('Средняя касательная сила',format(force,0)+' Н')+
-    '<p>Сравнение при тех же ap, ae и числе зубьев. Множитель меняет S и fz одновременно. Это сценарии, а не допуск на запуск. Сверьте Vc и fz с каталогом.</p>';
-  for(const [name,k] of [['Осторожный',0.85],['Основной',1],['Повышенный',1.1]]){
-    const rpm=n*k,feed=F*k*k;
-    const power=P*k*k*Math.pow(Math.max(hm*k,0.005)/Math.max(hm,0.005),-mc);
+    '<p>Сравнение при тех же ap, ae и числе зубьев. Сравниваются авто S и fz без ручных значений, с учётом предела оборотов. Это сценарии, а не допуск на запуск. Сверьте Vc и fz с каталогом.</p>';
+  for(const [name,k] of cuttingLevels){
+    const rpm=Math.max(1,Math.round(Math.min(nRec(),s.baseN*k))),fz=s.baseFz*k;
+    const feed=rpm*s.z*fz,vc=rpm*Math.PI*s.D/1000;
+    const power=P*feed/F*Math.pow(Math.max(hm*fz/s.fz,0.005)/Math.max(hm,0.005),-mc);
     const issues=[];
     if(s.errors.length)issues.push('проверьте предупреждения исходного режима');
     if(rpm>num('nMax')||rpm>num('nWork'))issues.push('обороты');
     if(feed>num('vfMax')||num('vfWork')&&feed>num('vfWork'))issues.push('подача');
     if(power>machinePower(rpm))issues.push('мощность S1');
     if(limit&&9550*power/rpm>limit)issues.push('момент');
-    if(num('catVc')&&vcFact*k>num('catVc')||num('catFz')&&s.fz*k>num('catFz'))issues.push('выше исходных каталожных данных');
+    if(num('catVc')&&vc>num('catVc')||num('catFz')&&fz>num('catFz'))issues.push('выше исходных каталожных данных');
     box.innerHTML+='<div class="panel"><strong>'+name+' · '+Math.round(k*100)+'%</strong>'+
-      line('S / F',nf(rpm)+' / '+nf(feed))+line('Vc / fz',nf(vcFact*k,1)+' / '+nf(s.fz*k,3))+
+      line('S / F',nf(rpm)+' / '+nf(feed))+line('Vc / fz',nf(vc,1)+' / '+nf(fz,3))+
       line('Мощность · съём',format(power)+' кВт · '+format(ap*Math.min(ae,s.D)*feed/1000,1)+' см³/мин')+
       (num('cutLen')?line('Время резания',format(num('cutLen')/feed)+' мин'):'')+
       (issues.length?'<p class="problem">'+issues.join(' · ')+'</p>':'<p>В заданных пределах станка</p>')+'</div>';
@@ -3089,7 +3096,7 @@ function sketch(m){
 }
 const cam=document.createElement('div');
 cam.className='pro card';cam.id='solidcam';
-document.querySelector('#mMill .stack .card').after(cam);
+document.querySelector('#mMill .grid').after(cam);
 cam.innerHTML=`
 <style>
 body.compact{padding:8px}
@@ -3104,6 +3111,11 @@ body.compact{padding:8px}
 .compact .card,.compact .pro .panel{padding:10px;margin:6px 0}
 .compact .grid{grid-template-columns:1fr}
 .compact .stack,.compact .fields{gap:8px}
+#levelPanel{margin:8px 0 12px}
+#levelPanel button{min-height:38px;font-size:clamp(11px,3.55vw,14px)}
+#levelHint{margin-top:5px;font-size:13px;color:var(--fg-dim)}
+#levelHint.problem{color:var(--bad)}
+#transferPanel{margin:10px 0}
 #spindle{margin:6px 0;padding:8px;border:1px solid var(--accent);border-radius:10px;font-size:14px}
 #spindle button{padding:6px 10px;min-height:34px}
 #speedWhy{margin-top:5px;font-size:13px}
@@ -3337,6 +3349,39 @@ copyBelow.textContent='Скопировать все значения';copyBelow
 $('camRows').after(copyBelow);
 copyBelow.onclick=()=>{refreshPack();$('allCAM').click()};
 
+const transferPanel=document.createElement('div');
+transferPanel.className='pro';transferPanel.id='transferPanel';
+statusLine.before(transferPanel);
+transferPanel.append($('statusLine'),$('spindle'),$('actions'),pack);
+const levelPanel=document.createElement('div');
+levelPanel.id='levelPanel';
+levelPanel.innerHTML='<div class="seg" id="cutLevel" role="group" aria-label="Режим обработки">'+
+  cuttingLevels.map(([name,k])=>'<button type="button" data-v="'+k+'">'+name+'</button>').join('')+
+  '</div><div id="levelHint"></div>';
+transferPanel.before(levelPanel);
+segInit('cutLevel',v=>{
+  const m=curMode();
+  resetSF(m);
+  selectedLevel[m]=Number(v);
+  CALCS[m]();display();
+});
+function layoutOperation(m,section){
+  const grid=section.querySelector('.grid');
+  if(levelPanel.parentElement!==section){
+    grid.before(levelPanel);
+    grid.after(transferPanel);
+  }
+  levelPanel.hidden=transferPanel.hidden=!EDIT[m]||m==='ball'&&bOp==='ra';
+  if(levelPanel.hidden)return;
+  const k=levelFactor(m),cfg=EDIT[m];
+  for(const b of $('cutLevel').children)b.setAttribute('aria-pressed',String(Number(b.dataset.v)===k));
+  const manual=num(cfg.S[1])>0||cfg.F&&num(cfg.F[1])>0||m==='mill'&&camFields.some(id=>camValues[id]!=null);
+  const per=m==='drill'||m==='ream'||m==='chamfer'&&cOp==='csink'?'мм/об':'мм/зуб';
+  $('levelHint').className=k>1?'problem':'';
+  $('levelHint').textContent=(m==='tap'?'Обороты '+nf(k*100)+'% · шаг не меняется':'Обороты и подача ('+per+') · '+nf(k*100)+'%')+
+    (k>1?' · Учитывается предел S. Сверьте с каталогом.':'')+
+    (manual?' · Выбор режима сбросит ручные обороты и подачи.':'');
+}
 function resetSF(m){
   const cfg=EDIT[m];if(!cfg)return;
   $(cfg.S[1]).value='';
@@ -3407,6 +3452,7 @@ document.addEventListener('click',e=>{
 function display(){
   renderCam();
   const m=curMode(),ids=BAR[m],section=$(MODES[m]);
+  layoutOperation(m,section);
   showSpindle(m);
   const warning=section.querySelector('.warns .bad'),unsafe=section.querySelector('pre[data-unsafe=true]');
   $('showCompare').hidden=m!=='mill';
