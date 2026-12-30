@@ -352,6 +352,7 @@ body.padded{padding-bottom:260px}
           <div><label class="label" for="toolType">Тип инструмента</label>
             <select id="toolType">
               <option value="mono">Монолитная концевая</option>
+              <option value="dove">Ласточкин хвост · монолитная</option>
               <option value="apmt1135">Корпусная 90° · APMT 1135</option>
               <option value="apmt1604">Корпусная 90° · APMT 1604</option>
               <option value="sekt">Торцевая 45° · SEKT 1204</option>
@@ -359,6 +360,19 @@ body.padded{padding-bottom:260px}
               <option value="rpmt">Круглые пластины · RPMT 10T3</option>
             </select></div>
           <div><label class="label" for="grade">Класс инструмента</label><select id="grade"></select></div>
+        </div>
+        <div id="doveBox" hidden>
+          <svg width="86" height="70" viewBox="0 0 86 70" style="float:right" aria-label="Большой диаметр D по основанию">
+            <path d="M27 1H59V17H54V26L78 51H8L32 26V17H27Z" fill="#6999ba" stroke="currentColor"/>
+            <path d="M8 55v10m70-10v10M8 60h26m18 0h26" stroke="currentColor"/><text x="37" y="65" fill="currentColor">D</text>
+          </svg>
+          <b>Ласточкин хвост</b>
+          <p>Укажите большой Ø D, число зубьев и данные из каталога. Введите ap и ae для бокового прохода. Проверьте зазор шейки и траекторию входа. Подачи Z и Ramp не подтверждают возможность осевого врезания.</p>
+          <div class="row">
+            <label>Угол по каталогу, °<input id="doveAngle" type="number" step="any"></label>
+            <label>Ø шейки, мм<input id="doveNeck" type="number" step="any"></label>
+            <label>Высота кромки, мм<input id="doveHeight" type="number" step="any"></label>
+          </div>
         </div>
         <div class="stratbox">
           <span class="label">Стратегия</span>
@@ -1107,6 +1121,7 @@ M.forEach(m=>m.iso=ISO_BY_GROUP[m.group]);
 
 // Корпусные фрезы: κ — угол в плане; hex — толщина стружки по стали (бренд); ap/ae — рекомендация черновой
 const TOOLS = {
+  dove:    {idx:false, dove:true, def:['','']},
   mono:    {idx:false, def:[10,4]},
   apmt1135:{idx:true, kappa:90, apMax:10,  hex:0.12, face:false, def:[25,3], ap:8,   ae:0.5},
   apmt1604:{idx:true, kappa:90, apMax:15,  hex:0.15, face:false, def:[40,4], ap:10,  ae:0.5},
@@ -1282,6 +1297,7 @@ function recommendedApAe(){
   return {ap:+ap.toFixed(2), ae:+ae.toFixed(2)};
 }
 function recApAe(){
+  if(tool().dove)return;
   const r=recommendedApAe();
   $('ap').value=r.ap; $('ae').value=r.ae;
 }
@@ -1302,8 +1318,13 @@ function calc(){
   const nMax=num('nMax')||12000, pS1=num('pS1')||7.5, pS2=num('pS2')||11, vfMax=num('vfMax')||10000, eta=num('eta')||0.8;
   const k={vc:0, fz:0};
   const W=[];
-  if(profileError()||D<=0||!Number.isInteger(z)||z<=0||ld<=0||ap<=0||ae<=0){
-    invalidateResult(['oN','oF','oVc','oFz','oQ','oTime','oAp','oAe','oHm','oP'],null,'warns',profileError()||'Проверьте диаметр, вылет, целое число зубьев, глубину ap и ширину ae.');
+  const doveError=t.dove && (!(num('doveAngle')>0&&num('doveAngle')<180&&num('doveNeck')>0&&num('doveNeck')<D&&num('doveHeight')>0)
+    ? 'Укажите угол от 0 до 180° (без границ), высоту кромки и Ø шейки меньше D.'
+    : ap>num('doveHeight') ? 'Глубина ap превышает высоту режущей кромки.'
+    : !(num('catVc')>0&&num('catFz')>0) ? 'Введите Vc и fz из каталога для ласточкиного хвоста.' : '');
+  if(t.dove)$('apaeHint').textContent='Боковой проход · ap и ae задаются вручную';
+  if(doveError||profileError()||D<=0||!Number.isInteger(z)||z<=0||ld<=0||ap<=0||ae<=0){
+    invalidateResult(['oN','oF','oVc','oFz','oQ','oTime','oAp','oAe','oHm','oP'],null,'warns',doveError||profileError()||'Проверьте диаметр, вылет, целое число зубьев, глубину ap и ширину ae.');
     for(const id of ['oApD','oAeD','oPLim'])$(id).textContent=''; $('oBar').style.width='0%'; $('oPill').textContent=''; $('oPLoad').textContent=''; return;
   }
   const aeR = Math.min(ae/D,1);
@@ -1399,11 +1420,11 @@ function calc(){
   if(P>pS2) W.push(['bad',`Не хватит мощности: нужно ${nf(P,1)} кВт. Уменьшите ae/ap; ориентир для длительной работы ${nf(fitPower,1)} кВт.`+fitBtn]);
   else if(P>machinePower(n)) W.push(['',`Выше доступной мощности S1 при текущих оборотах. Уменьшите ap или ae.`+fitBtn]);
   if(t.idx && ap>t.apMax) W.push(['bad',`ap ${nf(ap,1)} мм больше допустимого для пластины (${nf(t.apMax,1)} мм).`]);
-  if(t.idx && kap>1.05 && !(fzMan>0)) W.push(['info',`Угол в плане: подача поднята ×${nf(kap,2)} (fz = hex / sin κ).`]);
+  if(!(num('catFz')>0) && t.idx && kap>1.05 && !(fzMan>0)) W.push(['info',`Угол в плане: подача поднята ×${nf(kap,2)} (fz = hex / sin κ).`]);
   if(t.idx && t.kappa===0 && ap>2.5) W.push(['',`На круглой пластине выгоднее ap ≤ 2,5 мм: подача растёт за счёт утонения стружки.`]);
   if(ldf<1 && !(fzMan>0)) W.push(['',`Вылет ${ld}×D: fz снижена до ${nf(ldf*100)}%. ${manualApAe?'Ручные ap/ae проверьте по рекомендациям.':'Рекомендуемая ap автоматически уменьшена.'}${t.idx?' На длинном вылете лучше высокоподачная.':' Для длинных вылетов лучше трохоида с малым ae.'}`]);
-  if(Math.abs(kAx-1)>0.01 && !(fzMan>0)) W.push(['info',`Глубина ap ${t.idx?nf(ap,1)+' мм из '+nf(t.apMax,1):nf(ap/D,2)+'×D'}: подача на зуб ${kAx>1?'поднята':'снижена'} ×${nf(kAx,2)}${kAx>1?' — на малой глубине меньше нагрузка и прогиб фрезы':' — длинная кромка в работе, больше прогиб'}.`]);
-  if(thin>1.05 && strat!=='finish' && !(fzMan>0)) W.push(['info',`ae ${nf(aeR*100)}% D — подача поднята на утонение стружки ×${nf(thin,2)}.`]);
+  if(!(num('catFz')>0) && Math.abs(kAx-1)>0.01 && !(fzMan>0)) W.push(['info',`Глубина ap ${t.idx?nf(ap,1)+' мм из '+nf(t.apMax,1):nf(ap/D,2)+'×D'}: подача на зуб ${kAx>1?'поднята':'снижена'} ×${nf(kAx,2)}${kAx>1?' — на малой глубине меньше нагрузка и прогиб фрезы':' — длинная кромка в работе, больше прогиб'}.`]);
+  if(!(num('catFz')>0) && thin>1.05 && strat!=='finish' && !(fzMan>0)) W.push(['info',`ae ${nf(aeR*100)}% D — подача поднята на утонение стружки ×${nf(thin,2)}.`]);
   if(!t.idx && strat==='hsm' && ap>3*D) W.push(['',`ap больше 3×D — проверьте длину режущей части фрезы.`]);
   if(!t.idx && strat==='rough' && aeR>=0.99) W.push(['',`Полный паз: ap не больше 0,5×D (алюминий до 1×D), обороты лучше снизить до ~70–80%.${g[0].startsWith('cn')?' Для китайской фрезы — 50–70% оборотов и 40–60% подачи.':''}`]);
   if(!t.idx && strat==='finish' && aeR>0.1) W.push(['',`Для чистовой ae обычно 3–6% D (0,1–0,5 мм). При большем ae подача завышена.`]);
@@ -1416,6 +1437,7 @@ function calc(){
   if(manualApAe && (ap>rec.ap*1.05 || ae>rec.ae*1.05))
     W.push([kzv<0.6?'bad':'',`Ручные ap/ae (${nf(ap,2)} / ${nf(ae,2)} мм) выше рекомендаций (${nf(rec.ap,2)} / ${nf(rec.ae,2)} мм). Проверьте закрепление; значения сохранены.`]);
   if(kzv<1) W.push([kzv<0.6?'bad':'',`Закрепление «${escapeText($('clamp').selectedOptions[0].text)}»: рекомендуемая ap ×${nf(kzv,2)}${kzv<0.6?', ae ×0,7':''}, автоматические S/fz снижены, F/Q/мощность пересчитаны. Ручные параметры сохраняются; безопасное удержание не подтверждено.`]);
+  if(t.dove)W.push(['info','Расчёт по большому Ø. Мощность и съём ориентировочные, угол и шейка — справочные. Проверьте вход сбоку, Z и Ramp до переноса.']);
   machineWarnings(W,n,F,P,{D,ap,ae,face:t.idx&&t.face});
   if(hss && !(num('catVc')>0 && num('catFz')>0)) W.push(['info','Для HSS применяется отдельная осторожная стартовая таблица; уточняйте по серии фрезы, охлаждению и материалу.']);
   if(num('catVc')>0||num('catFz')>0) W.push(['info',`Каталог ${escapeText($('toolMaker').value||'производитель не указан')} ${escapeText($('toolSeries').value||'')}: исходные Vc/fz с поправками станка.`]);
@@ -1434,6 +1456,13 @@ function onMat(){
 }
 function onTool(){
   const t=tool();
+  if(t.dove||!$('doveBox').hidden){
+    for(const id of ['sMan','fzMan','ap','ae','doveAngle','doveNeck','doveHeight'])$(id).value='';
+    manualApAe=!!t.dove;
+    $('doveBox').hidden=!t.dove;
+    $('resetApAe').disabled=!!t.dove;
+    $('catVc').closest('details').open=!!t.dove;
+  }
   $('dia').value=t.def[0]; $('z').value=t.def[1];
   resetCatalog(); fillGrades(); syncStratButtons(); if(!manualApAe) recApAe(); calc();
 }
@@ -1451,7 +1480,7 @@ $('dia').addEventListener('input',()=>{ resetCatalog(); if(!manualApAe) recApAe(
 
 $('resetApAe').addEventListener('click',()=>{ manualApAe=false; recApAe(); calc(); });
 ['catVc','catFz','toolMaker','toolSeries','cutLen'].forEach(id=>$(id).addEventListener('input',calc));
-['kcOverride','mcOverride'].forEach(id=>$(id).addEventListener('input',()=>{calc(); dCalc(); kCalc();}));
+['doveAngle','doveNeck','doveHeight','kcOverride','mcOverride'].forEach(id=>$(id).addEventListener('input',()=>{calc(); dCalc(); kCalc();}));
 initFeedToggle('fzMan', ()=>calc());
 $('resetMan').addEventListener('click',()=>{ $('sMan').value=''; $('fzMan').value=''; calc(); });
 $('ld').addEventListener('input',()=>{ if(!manualApAe) recApAe(); calc(); });
@@ -2735,7 +2764,7 @@ const meta=['toolNo','coating','realS','realF','realLife','rating','comment'];
 const metaLabels=['Номер T','Покрытие','Проверено S, об/мин','Проверено F, мм/мин','Стойкость, мин','Оценка 1–5','Примечание'];
 $('toolPresetInfo').insertAdjacentHTML('afterend','<div class="pair" id="notes">'+meta.map((id,i)=>'<label>'+metaLabels[i]+'<input id="'+id+'" '+(i>=2&&i<=5?'type="number" min="0" step="any"':'type="text"')+'></label>').join('')+'</div><p>Сохраняются параметры выбранной операции, материал и поправки. Проверенные значения служат для сравнения. Чтобы создать новую запись, задайте другое имя.</p>');
 $('notes').prepend($('toolCutLen').parentElement);
-const fields=['dia','z','ld','ap','ae','sMan','fzMan','catVc','catFz','toolMaker','toolSeries','kcOverride','mcOverride','cutLen','toolCutLen','vcScale','fzScale',...meta];
+const fields=['doveAngle','doveNeck','doveHeight','dia','z','ld','ap','ae','sMan','fzMan','catVc','catFz','toolMaker','toolSeries','kcOverride','mcOverride','cutLen','toolCutLen','vcScale','fzScale',...meta];
 const machineFields=MACHINE_FIELDS.filter(id=>!['vcScale','fzScale'].includes(id));
 function redraw(key,id,selected=''){
   const box=$(id);box.replaceChildren(new Option('— выбрать —',''));
@@ -3272,7 +3301,7 @@ function refreshPack(){
     b.textContent=name;const strong=document.createElement('strong');strong.textContent=v+' '+u;b.append(strong);
     b.disabled=blocked;b.onclick=()=>copyPack(v);$('camPreview').append(b);
   });
-  const sub=m==='chamfer'?(cOp==='csink'?'Зенкование':'Контур'):m==='thread'?(tKind==='in'?'Внутренняя':'Наружная'):m==='ream'?(qOp==='ream'?'Развёртка':'Расточка'):'';
+  const sub=m==='mill'&&tool().dove?'Ласточкин хвост':m==='chamfer'?(cOp==='csink'?'Зенкование':'Контур'):m==='thread'?(tKind==='in'?'Внутренняя':'Наружная'):m==='ream'?(qOp==='ream'?'Развёртка':'Расточка'):'';
   const title=[nx?'NX CAM':'SolidCAM',modeSel.selectedOptions[0].textContent,sub,mat().name].filter(Boolean).join(' · ');
   $('allCAM').onclick=()=>copyPack([title,...rows.map(([k,v,u])=>[k,v,u].join('\t'))].join('\n'));
   $('numbersCAM').onclick=()=>copyPack(rows.map(r=>r[1]).join('\n'));
