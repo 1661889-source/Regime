@@ -3163,7 +3163,7 @@ function renderCam(){
   });
   $('camBad').textContent=issues.join(' ');
   for(const id of camIds)$(id+'Copy').disabled=!!issues.length||!(num(id)>0);
-  $('camExample').disabled=!s;
+  $('camExample').disabled=!s;refreshPack();
 }
 function clearCam(){for(const id of camFields)camValues[id]=null;save('szm.solidcam',camValues)}
 $('camAuto').onclick=()=>{clearCam();$('resetMan').click();$('resetApAe').click();renderCam()};
@@ -3172,6 +3172,91 @@ $('camExample').onclick=()=>{
   for(const id of camFields.slice(0,3))camValues[id]=null;save('szm.solidcam',camValues);renderCam();
 };
 for(const id of ['mat','toolType','grade','dia','z'])$(id).addEventListener('change',()=>{clearCam();renderCam()});
+
+const pack=document.createElement('div');
+pack.className='panel';pack.id='camPack';
+$('actions').after(pack);
+pack.innerHTML=`<div class="flex"><button id="toSolid">SolidCAM</button><button id="toNX">NX CAM</button></div>
+<button class="primary" style="width:100%" id="allCAM">Скопировать все значения</button>
+<details id="camList"><summary>Поля и порядок вставки</summary>
+<small>Текст для переноса вручную. Нажмите на строку, чтобы скопировать одно число.</small>
+<div id="camPreview"></div><button id="numbersCAM">Только числа по строкам</button></details>
+<p id="packError" class="problem"></p>
+<textarea id="manualCopy" aria-label="Скопируйте текст вручную" style="width:100%" rows="6" hidden></textarea>`;
+let nx=read('szm.nx',false);
+const nxNames=['Cut Feed','Finish Feed','Plunge Feed','Ramp Feed','Spindle Speed','Finish Spindle Speed','Ramp Spindle Speed','Depth per Cut','Stepover'];
+function packRows(){
+  const m=curMode();
+  const t=id=>$(id).textContent.trim();
+  const value=id=>$(id).matches('input,select')?val(id):t(id).replace(/\s/g,'').replace(',','.');
+  const rows=[];
+  const add=(name,id,unit='мм')=>rows.push([name,value(id),unit]);
+  const feed='мм/мин',rpm='об/мин',tooth='мм/зуб';
+  if(m==='mill'){
+    camIds.forEach((id,i)=>add(nx?nxNames[i]:camNames[i],id,i<4?(camUnits[0]?tooth:feed):i<7?(camUnits[1]?'м/мин':rpm):'мм'));
+    add('Ø фрезы','dia');add('Зубьев','z','');
+    return rows;
+  }
+  const [n,f]=BAR[m];
+  const axial=['drill','ream','tap'].includes(m)||m==='chamfer'&&cOp==='csink';
+  add(m==='thread'?(nx?'Tool Center Feed':'Подача центра'):nx?(axial?'Plunge Feed':'Cut Feed'):(axial?'По оси Z':'Подача в XY'),f,feed);
+  add(nx?'Spindle Speed':'Spin rate',n,rpm);
+  if(m==='chamfer'){
+    add(t('cFzK'),'cFz',t('cFzU'));add('Vc','cVc','м/мин');
+    add('Угол','cAng','°');add('Ø max','cDmax');add('Зубьев','cz','');
+    add('Ø рабочий','cDe');add('Z от верха','cZ');add(t('cXK'),'cX');add(t('cYK'),'cY');
+    if(cOp==='contour')add('Фаска C','cC');else add('Ø зенковки','cDk');
+  }else if(m==='thread'){
+    add(nx?'Engage Feed':'Подача входа','tFe',feed);add(nx?'Peripheral Feed':'Подача периферии','tFp',feed);add('fz на кромке','tFz',tooth);
+    add('Ø фрезы','td');add('Зубьев','tz','');add('Ø резьбы','tD');add('Шаг','tP');add('Длина','tL');add('R траектории','tR');add('Проходов','tPass','');
+  }else if(m==='ball'){
+    add('fz','bFz',tooth);add('Ø шара','bD');add('Зубьев','bz','');add('Ø рабочий','bDe');
+    add(nx?'Depth per Cut':'Step down (ap)','bAp');add(nx?'Stepover':'Step over (ae)','bAe');add('Наклон','bSlope','°');
+  }else if(m==='drill'){
+    add('На оборот','dFr','мм/об');add('Ø сверла','dD');add('Глубина без конуса','dL');add('Конус','dTip');
+  }else if(m==='tap'){
+    add('Ø резьбы','kD');add('Шаг','kP');add('Длина','kL');add('Ø сверла','kDrill');add('Глубина сверления min','kDepth');
+  }else if(m==='ream'){
+    add('На оборот','qFr','мм/об');add('Ø отверстия','qD');add('Глубина','qL');add(t('qX1k'),'qX1',t('qX1u'));add(t('qX2k'),'qX2',t('qX2u'));
+  }
+  return rows;
+}
+async function copyPack(str){
+  try{await navigator.clipboard.writeText(str);msg('Скопировано')}
+  catch{const box=$('manualCopy');box.hidden=false;box.value=str;box.focus();box.select()}
+}
+function refreshPack(){
+  const m=curMode();
+  pack.hidden=!BAR[m]||m==='ball'&&bOp==='ra';
+  if(pack.hidden)return;
+  $('manualCopy').hidden=true;
+  $('toSolid').classList.toggle('on',!nx);$('toNX').classList.toggle('on',nx);
+  copyBelow.textContent='Скопировать всё · '+(nx?'NX CAM':'SolidCAM');
+  $('camRows').parentElement.querySelector('strong').textContent=nx?'В NX CAM':'В SolidCAM';
+  jump.textContent=nx?'В NX CAM ↓':'В SolidCAM ↓';
+  camIds.forEach((id,i)=>{$(id).previousElementSibling.firstChild.nodeValue=nx?nxNames[i]:camNames[i]});
+  const rows=packRows(),error=m==='mill'&&$('camBad').textContent;
+  const blocked=$('copySF').disabled||!!error||rows.some(([,v])=>!v||!Number.isFinite(Number(v)));
+  $('packError').textContent=blocked?error||'Проверьте параметры и предупреждения перед копированием.':'';
+  copyBelow.disabled=$('allCAM').disabled=$('numbersCAM').disabled=blocked;
+  $('camPreview').replaceChildren();
+  rows.forEach(([name,v,u])=>{
+    const b=document.createElement('button');b.style.cssText='display:flex;justify-content:space-between;width:100%;margin:4px 0;gap:6px';
+    b.textContent=name;const strong=document.createElement('strong');strong.textContent=v+' '+u;b.append(strong);
+    b.disabled=blocked;b.onclick=()=>copyPack(v);$('camPreview').append(b);
+  });
+  const sub=m==='chamfer'?(cOp==='csink'?'Зенкование':'Контур'):m==='thread'?(tKind==='in'?'Внутренняя':'Наружная'):m==='ream'?(qOp==='ream'?'Развёртка':'Расточка'):'';
+  const title=[nx?'NX CAM':'SolidCAM',modeSel.selectedOptions[0].textContent,sub,mat().name].filter(Boolean).join(' · ');
+  $('allCAM').onclick=()=>copyPack([title,...rows.map(([k,v,u])=>[k,v,u].join('\t'))].join('\n'));
+  $('numbersCAM').onclick=()=>copyPack(rows.map(r=>r[1]).join('\n'));
+}
+function destination(v){nx=v;save('szm.nx',nx);refreshPack();$('camList').open=true}
+$('toSolid').onclick=()=>destination(false);
+$('toNX').onclick=()=>destination(true);
+const copyBelow=document.createElement('button');
+copyBelow.textContent='Скопировать все значения';copyBelow.className='primary';copyBelow.style.width='100%';
+$('camRows').after(copyBelow);
+copyBelow.onclick=()=>{refreshPack();$('allCAM').click()};
 
 function display(){
   renderCam();
@@ -3189,7 +3274,7 @@ function display(){
   $('copySF').disabled=invalid;$('logMode').disabled=invalid;
   $('compare').hidden=m!=='mill';
   if(m==='mill'&&$('compare').open)variants();
-  sketch(m);diagnosis();
+  sketch(m);diagnosis();refreshPack();
 }
 $('compare').ontoggle=variants;
 const observer=new MutationObserver(display);
