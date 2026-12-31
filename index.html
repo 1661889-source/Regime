@@ -261,6 +261,7 @@ body.padded{padding-bottom:260px}
 <button data-go="cut">Режимы резания</button>
 <button data-go="compare">Загрузка станка</button>
 <button data-go="engineering">Инженерные расчёты</button>
+<button data-go="skuBox">Поиск по артикулу</button>
 <button data-go="library">Мои инструменты</button>
 <button data-go="machineProfile">Мои станки</button>
 <button data-go="journal">Журнал</button>
@@ -2815,7 +2816,7 @@ function catalog(key,id,name,data){
   if(i>=0&&!confirm('Обновить «'+rows[i].name+'»?'))return;
   if(i<0)i=rows.length;
   rows[i]={name:name.trim(),data,favorite:!!rows[i]?.favorite};
-  if(save(key,rows)){redraw(key,id,i);msg('Сохранено на устройстве')}
+  if(save(key,rows)){redraw(key,id,i);msg('Сохранено на устройстве');return true}
 }
 function remove(key,id){
   const rows=read(key,[]),i=val(id);
@@ -2904,7 +2905,11 @@ $('toolSave').onclick=()=>{
 };
 $('toolLoad').onclick=()=>{
   const r=read(toolsKey,[])[val('toolPresets')];if(!r)return msg('Выберите инструмент');
-  const d=r.data;
+  const d=r.data.catalogSource==='mmc-c010a'?{...r.data,...take(['vcScale','fzScale','clamp','ld'])}:r.data;
+  if(d.catalogSource==='mmc-c010a'){
+    if(d.catalogFamily==='alu'&&num('ld')>=4)return msg('Для этого набора нужен вылет меньше 4D');
+    selectedLevel.mill=1;feedBoost.mill=false;
+  }
   $('toolPresetsFast').value=val('toolPresets');clearCam();
   if(d.mode)return loadOther(r);
   setMode('mill');sel.value=d.mat;sel.dispatchEvent(new Event('change'));
@@ -2920,6 +2925,117 @@ $('toolLoad').onclick=()=>{
   msg('Фреза загружена');
 };
 
+// Метрика Mitsubishi Materials C010A. Поиск только по полному коду заказа.
+const mmcPDF='https://data.mmc-carbide.com/8216/9575/0546/catalog_c010a_solid_end_mills.pdf#page=';
+const lookup=document.createElement('details');
+lookup.id='skuBox';lookup.className='pro';
+document.querySelector('.top').after(lookup);
+lookup.innerHTML=`<summary>Найти фрезу по артикулу</summary>
+<form class="skuRow" id="skuForm">
+<label>Артикул производителя<input id="skuInput" type="search" maxlength="90" placeholder="Например, VQMHZVD1000" required autocomplete="off"></label>
+<button class="primary">Найти</button></form>
+<div class="skuRow"><select id="skuOp" aria-label="Обработка фрезой"><option value="side">Боковое фрезерование</option><option value="slot">Полный паз</option></select>
+<a id="skuInternet" target="_blank" rel="noopener noreferrer" hidden>В интернете ↗</a></div>
+<p id="skuStatus" role="status">Mitsubishi Materials · MSSHD, MSMHD, MSMHZD, VQMHZV, A3SA, DLC3SA. Выберите материал выше.</p>
+<div id="skuResult" hidden><strong id="skuTitle"></strong><p id="skuValues"></p>
+<a id="skuDims" target="_blank" rel="noopener noreferrer">Размеры ↗</a>
+<a id="skuTable" target="_blank" rel="noopener noreferrer">Таблица режимов ↗</a>
+<p id="skuNotes"></p><button class="primary" id="skuApply">Применить и сохранить</button></div>
+<p id="skuMine"></p>`;
+let mmcIndex,requestId=0;
+function skuKey(text){return text.toUpperCase().replace(/\s+/g,'')}
+function resetLookup(){
+  requestId++;
+  $('skuResult').hidden=true;$('skuNotes').textContent='';$('skuApply').onclick=null;$('skuMine').replaceChildren();
+  const code=val('skuInput').trim();
+  $('skuInternet').hidden=!code;
+  $('skuInternet').href='https://www.google.com/search?q='+encodeURIComponent('"'+code+'" фреза каталог режимы резания');
+  $('skuStatus').textContent=code?'Нажмите «Найти» для проверки каталога.':'Введите артикул фрезы.';
+}
+$('skuInput').oninput=resetLookup;
+async function searchSKU(){
+  resetLookup();
+  const ticket=requestId,code=skuKey(val('skuInput')),operation=val('skuOp'),material=sel.value;
+  if(!code)return;
+  read(toolsKey,[]).forEach((r,i)=>{
+    if(!r.data.toolSeries||skuKey(r.data.toolSeries)!==code)return;
+    const b=document.createElement('button');b.textContent='Из моих · '+r.name;
+    b.onclick=()=>{$('toolPresets').value=String(i);$('toolLoad').click();lookup.open=false};
+    $('skuMine').append(b);
+  });
+  const status=$('skuStatus');
+  status.textContent='Ищу в каталоге Mitsubishi Materials…';
+  try{
+    if(!mmcIndex){
+      const response=await fetch('./tools-mmc.json',{cache:'no-cache'});
+      if(!response.ok)throw Error();
+      mmcIndex=await response.json();
+    }
+  }catch{
+    if(ticket===requestId)status.textContent='Каталог недоступен. Проверьте соединение или выберите сохранённый набор.';
+    return;
+  }
+  if(ticket!==requestId||sel.value!==material)return;
+  if(!Object.hasOwn(mmcIndex,code)){
+    const options=Object.keys(mmcIndex).filter(k=>k.startsWith(code)).slice(0,8);
+    for(const sku of options){
+      const choice=document.createElement('button');choice.textContent=sku;
+      choice.onclick=()=>{$('skuInput').value=sku;searchSKU()};
+      $('skuMine').append(choice);
+    }
+    if(options.length){status.textContent='Выберите полный артикул из каталога или уточните номер.';return}
+    status.textContent='Точного совпадения в подключённых сериях нет. «В интернете» откроет поиск по артикулу. Значения из найденной таблицы можно ввести в «Мои инструменты».';
+    return;
+  }
+  const item=mmcIndex[code],side=operation==='side';
+  const group=mat().iso==='N'&&mat().t==='al'?'alu':['st3','st20','st40','st45','st40h'].includes(material)?'steel':
+    ['ss316','ss321','vt6'].includes(material)?'inox':'';
+  const row=item.modes[operation+group];
+  $('skuTitle').textContent='Mitsubishi Materials · '+code;
+  $('skuValues').textContent='Ø '+item.d+' мм · '+item.z+' зуб. · режущая часть '+item.length+' мм';
+  $('skuDims').href=mmcPDF+item.page;
+  $('skuResult').hidden=false;
+  $('skuTable').hidden=$('skuApply').hidden=!row;
+  if(!row){
+    status.textContent='Нет проверенной строки для '+mat().name+' и выбранного прохода. Режимы не изменены.';
+    return;
+  }
+  const [n,F,ap,ae,page]=row;
+  const vc=Math.PI*item.d*n/1000,fz=F/(n*item.z);
+  const title=side?'Боковое фрезерование':'Полный паз';
+  const family=group==='alu'?'алюминиевые сплавы, вылет меньше 4D':group==='steel'?(page<100?'углеродистая и легированная сталь до 30 HRC':'углеродистая, легированная и мягкая сталь'):'аустенитная нержавеющая сталь и титан';
+  status.textContent=mat().name+' · подбор по группе «'+family+'». Сверьте марку и твёрдость.';
+  $('skuTable').href=mmcPDF+page;
+  $('skuApply').textContent='Применить и сохранить · '+mat().name;
+  $('skuValues').textContent+=' · '+title;
+  $('skuNotes').textContent='Каталог: S '+nf(n)+' об/мин · F '+nf(F)+' мм/мин · ap '+ap+' мм · ae '+ae+
+    ' мм. Из S и F рассчитаны Vc '+nf(vc,1)+' м/мин и fz '+nf(fz,4)+' мм/зуб. Проверьте вылет, зажим и СОЖ. Применяется нормальный режим с ограничениями станка.';
+  $('skuApply').onclick=()=>{
+    if(ticket!==requestId||material!==sel.value||operation!==val('skuOp')||code!==skuKey(val('skuInput')))return searchSKU();
+    const name=code+' · '+mat().name+' · '+title;
+    const values={...Object.fromEntries([...fields,...meta].map(k=>[k,''])),...take(['ld','clamp','vcScale','fzScale']),
+      toolType:'mono',grade:'prem',strat:'rough',mat:material,feedMode:'per',machine:val('machineName'),
+      dia:String(item.d),z:String(item.z),toolCutLen:String(item.length),ap:String(ap),ae:String(ae),
+      catalogSource:'mmc-c010a',catalogFamily:group,toolMaker:'Mitsubishi Materials',toolSeries:code,catVc:String(+vc.toFixed(7)),catFz:String(+fz.toFixed(9)),
+      comment:title+' · S '+n+' · F '+F+' · '+mmcPDF+page};
+    if(!(num('ld')>0)||profileError()){
+      status.textContent=profileError()||'Проверьте вылет перед загрузкой.';
+      return;
+    }
+    if(group==='alu'&&num('ld')>=4){
+      status.textContent='Режим рассчитан для вылета меньше 4D. Сверьте фактический вылет и данные производителя.';
+      return;
+    }
+    if(!catalog(toolsKey,'toolPresets',name,values))return;
+    $('toolLoad').click();display();
+    $('skuStatus').textContent='Сохранено в «Мои инструменты» · '+name+'. Итог с поправками станка: '+sf()+'.';
+    msg('Сохранено · '+code);
+  };
+}
+$('skuForm').onsubmit=e=>{e.preventDefault();searchSKU()};
+$('skuOp').onchange=searchSKU;
+sel.addEventListener('change',()=>{if(lookup.open&&val('skuInput'))searchSKU()});
+lookup.addEventListener('toggle',()=>{if(lookup.open&&val('skuInput'))searchSKU()});
 function history(){
   const box=$('records');box.replaceChildren();
   for(const item of read(logKey,[])){
@@ -3146,6 +3262,14 @@ body.compact{padding:8px}
 .compact .card,.compact .pro .panel{padding:10px;margin:6px 0}
 .compact .grid{grid-template-columns:1fr}
 .compact .stack,.compact .fields{gap:8px}
+#skuBox{margin:6px 0;border:1px solid var(--border);border-radius:10px;padding:0 10px;background:var(--surface);scroll-margin-top:65px}
+#skuBox summary{min-height:34px;padding:7px 0;font-size:14px}
+#skuBox .skuRow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:end}
+#skuBox p{margin:7px 0;line-height:1.4;font-size:14px}
+#skuBox a{color:var(--accent);min-height:0;padding:5px;font-size:13px}
+#skuBox #skuResult{border-left:3px solid var(--accent);padding-left:10px;margin-bottom:10px}
+#skuBox #skuApply{width:100%;margin:6px 0}
+#skuBox [hidden]{display:none}
 #startBar{display:none}
 .compact #mMill .res>.hint,.compact #mMill .res .tile:has(:is(#oQ,#oTime,#oAp,#oAe,#oHm)),.compact :is(#dReset,#cReset,#qReset,#bReset,#tReset){display:none}
 .compact #mMill .res .small{grid-template-columns:repeat(2,minmax(0,1fr))}
