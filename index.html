@@ -3280,6 +3280,7 @@ body.compact{padding:8px}
 #rpmAdvice.problem{color:var(--bad)}
 #transferTitle{font-size:17px;margin:0 0 5px}
 #transferHint{font-size:13px;line-height:1.4;margin:0 0 10px;color:var(--fg-dim)}
+#camChoice{margin-bottom:10px}
 #camPreview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
 #camPreview .copyValue{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;text-align:left;width:100%;min-height:44px;padding:8px 10px;background:var(--bg);color:var(--fg);border:1px solid var(--border);border-radius:9px;font:600 13px var(--sans);cursor:pointer}
 #camPreview .copyValue:hover,#camPreview .copyValue:focus-visible{border-color:var(--accent);outline:none}
@@ -3472,11 +3473,18 @@ const pack=document.createElement('div');
 pack.className='panel';pack.id='camPack';
 $('actions').after(pack);
 pack.innerHTML=`<h3 id="transferTitle">Значения для обработки</h3>
-<p id="transferHint">Нажмите на нужную строку, чтобы скопировать число.</p>
+<p id="transferHint">Выберите программу. Нажмите на строку, чтобы скопировать число, затем вставьте его в поле CAM.</p>
+<div class="seg" id="camChoice" role="group" aria-label="Программа CAM"><button type="button" data-v="solid" aria-pressed="true">SolidCAM</button><button type="button" data-v="nx" aria-pressed="false">NX CAM</button></div>
 <div id="camPreview" aria-label="Результаты для копирования"></div>
 <p id="packError" class="problem"></p>
 <textarea id="manualCopy" aria-label="Скопируйте число вручную" style="width:100%" rows="2" hidden></textarea>`;
-let nx=false;
+let nx=read('szm.nx',false);
+$('camChoice').querySelectorAll('button').forEach(button=>button.onclick=()=>{
+  nx=button.dataset.v==='nx';
+  save('szm.nx',nx);
+  refreshPack();
+  renderCam();
+});
 const nxNames=['Cut Feed','Finish Feed','Plunge Feed','Ramp Feed','Spindle Speed','Finish Spindle Speed','Ramp Spindle Speed','Depth per Cut','Stepover'];
 function packRows(){
   const m=curMode();
@@ -3537,6 +3545,10 @@ function refreshPack(){
   pack.hidden=!BAR[m]||m==='ball'&&bOp==='ra';
   if(pack.hidden)return;
   $('manualCopy').hidden=true;
+  $('camChoice').querySelectorAll('button').forEach(button=>button.setAttribute('aria-pressed',String((button.dataset.v==='nx')===nx)));
+  $('transferTitle').textContent='Значения для '+(nx?'NX CAM':'SolidCAM');
+  camEditor.querySelector('summary').textContent='Изменить дополнительные параметры '+(nx?'NX CAM':'SolidCAM');
+  camIds.forEach((id,i)=>{$(id).previousElementSibling.firstChild.nodeValue=nx?nxNames[i]:camNames[i]});
   const rows=packRows(),error=m==='mill'&&$('camBad').textContent;
   const blocked=$('copySF').disabled||!!error||rows.some(([,v])=>!v||!Number.isFinite(Number(v)));
   $('packError').textContent=blocked?error||'Проверьте параметры и предупреждения перед копированием.':'';
