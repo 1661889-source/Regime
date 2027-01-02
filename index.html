@@ -220,6 +220,8 @@ body{overflow-x:clip; touch-action:pan-y pinch-zoom; -webkit-text-size-adjust:10
 body{padding-top:14px}
 .szm{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .szm strong{font:800 22px var(--sans);letter-spacing:1px}
+.szm .brand{display:inline-flex;align-items:center;gap:8px}
+.szm .brand img{display:block;width:32px;height:32px;border-radius:7px}
 .szm em{color:var(--accent);font-style:normal}
 .szm button,.pro button,.pro a,.pro summary,#machineProfile summary,details.fold>summary{cursor:pointer;min-height:42px}
 .pro button,.szm button,.pro a{border:1px solid var(--border);border-radius:10px;padding:9px 11px;background:var(--surface);color:var(--fg);font:600 14px var(--sans);text-decoration:none}
@@ -254,7 +256,7 @@ details[id],#cut{scroll-margin-top:64px}
 body.padded{padding-bottom:260px}
 @media(min-width:700px){.pro .menuGrid{grid-template-columns:repeat(4,1fr)}.pro .pair{grid-template-columns:repeat(3,minmax(0,1fr))}}
 </style>
-<div class="szm"><strong>SZM <em>CNC</em></strong><button id="compactBtn">Компактно</button><button id="theme">Тема</button><button id="navBtn">☰ Меню</button></div>
+<div class="szm"><strong class="brand"><img src="./icon192.png?v=2" width="32" height="32" alt="" aria-hidden="true">SZM <em>CNC</em></strong><button id="compactBtn">Компактно</button><button id="theme">Тема</button><button id="navBtn">☰ Меню</button></div>
 <div class="pro" id="navBox" hidden>
 <div class="menuGrid">
 <a href="../center-calc/Centr.html">Центр и Z</a>
