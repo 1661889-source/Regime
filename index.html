@@ -3278,11 +3278,20 @@ body.compact{padding:8px}
 #startBar select,#startBar input{width:100%;margin-top:5px;text-transform:none;letter-spacing:normal}
 #rpmAdvice{font-weight:600;margin-top:5px;font-size:14px}
 #rpmAdvice.problem{color:var(--bad)}
+#transferTitle{font-size:17px;margin:0 0 5px}
+#transferHint{font-size:13px;line-height:1.4;margin:0 0 10px;color:var(--fg-dim)}
+#camPack #camDock{display:flex;flex-direction:column;gap:8px}
+#camPack #camDock>.flex,#camPack #allCAM{width:100%}
+#camList>button{margin:8px 8px 0 0}
+@media (min-width:761px){
+  body:not(.compact){padding-bottom:100px}
+  body:not(.compact) #camDock{position:fixed;right:24px;bottom:18px;z-index:25;width:min(520px,calc(100vw - 48px));padding:10px;background:var(--surface);border:1px solid var(--accent);border-radius:12px;box-shadow:0 10px 24px #0008}
+}
 #camEditor>summary{cursor:pointer;font-weight:600}
 #camEditor[open]>summary{margin-bottom:10px}
 #spindle #resetScope{width:auto;font-size:13px;min-height:34px;margin:0;padding:5px}
 .compact #moreTools>details:not([open]),.compact #machineProfile:not([open]),.compact .cdet,.compact .resbar,.compact #camAuto,.compact #resetMan,.compact #resetApAe,.compact .res:not(.showPower) .power,.compact #actions{display:none}
-.compact #camDock{position:fixed;left:50%;transform:translateX(-50%);bottom:0;z-index:25;width:min(100%,696px);display:flex;align-items:center;gap:8px;background:var(--surface);padding:8px 8px calc(8px + env(safe-area-inset-bottom));border-top:1px solid var(--border)}
+.compact #camDock{position:fixed;flex-direction:row!important;left:50%;transform:translateX(-50%);bottom:0;z-index:25;width:min(100%,696px);display:flex;align-items:center;gap:8px;background:var(--surface);padding:8px 8px calc(8px + env(safe-area-inset-bottom));border-top:1px solid var(--border)}
 .compact #camDock .flex{margin:0;flex-wrap:nowrap;gap:3px}
 .compact #camDock button{font-size:13px;min-height:40px;padding:6px;white-space:nowrap;margin:0}
 .compact #camDock #allCAM{flex:1}
@@ -3290,6 +3299,7 @@ body.compact{padding:8px}
 .compact #notice{bottom:74px}
 .compact.padded #camDock{display:none}
 .compact #camPack{margin:5px 0}
+.compact #transferTitle,.compact #transferHint{display:none}
 .compact #camPack summary{cursor:pointer}
 #levelPanel{margin:8px 0 12px}
 #levelPanel button{min-height:38px;font-size:clamp(11px,3.55vw,14px)}
@@ -3468,13 +3478,15 @@ for(const id of ['mat','toolType','grade','dia','z'])$(id).addEventListener('cha
 const pack=document.createElement('div');
 pack.className='panel';pack.id='camPack';
 $('actions').after(pack);
-pack.innerHTML=`<div id="camDock"><div class="flex"><button id="toSolid">SolidCAM</button><button id="toNX">NX CAM</button></div>
+pack.innerHTML=`<h3 id="transferTitle">Перенос в CAM</h3><p id="transferHint">Выберите программу и скопируйте готовый набор с названиями полей. Его можно вставить через приложение SZM CNC для Windows.</p><div id="camDock"><div class="flex"><button id="toSolid">SolidCAM</button><button id="toNX">NX CAM</button></div>
 <button class="primary" style="width:100%" id="allCAM">Скопировать все значения</button></div>
-<details id="camList"><summary>Поля и порядок вставки</summary>
+<details id="camList"><summary>Что войдёт в набор и копирование отдельных чисел</summary>
 <small>Текст для переноса вручную. Нажмите на строку, чтобы скопировать одно число.</small>
-<div id="camPreview"></div><button id="numbersCAM">Только числа по строкам</button></details>
+<div id="camPreview"></div><button id="numbersCAM">Скопировать только числа по строкам</button></details>
 <p id="packError" class="problem"></p>
 <textarea id="manualCopy" aria-label="Скопируйте текст вручную" style="width:100%" rows="6" hidden></textarea>`;
+$('camList').append($('copySF'));
+$('copySF').textContent='Скопировать только S и F';
 let nx=read('szm.nx',false);
 const nxNames=['Cut Feed','Finish Feed','Plunge Feed','Ramp Feed','Spindle Speed','Finish Spindle Speed','Ramp Spindle Speed','Depth per Cut','Stepover'];
 function packRows(){
@@ -3513,8 +3525,8 @@ function packRows(){
   }
   return rows;
 }
-async function copyPack(str){
-  try{await navigator.clipboard.writeText(str);msg('Скопировано')}
+async function copyPack(str,notice='Скопировано'){
+  try{await navigator.clipboard.writeText(str);msg(notice)}
   catch{const box=$('manualCopy');box.hidden=false;box.value=str;box.focus();box.select()}
 }
 const camEditor=document.createElement('details');
@@ -3544,7 +3556,8 @@ function refreshPack(){
   camIds.forEach((id,i)=>{$(id).previousElementSibling.firstChild.nodeValue=nx?nxNames[i]:camNames[i]});
   const rows=packRows(),error=m==='mill'&&$('camBad').textContent;
   const blocked=$('copySF').disabled||!!error||rows.some(([,v])=>!v||!Number.isFinite(Number(v)));
-  $('allCAM').textContent=blocked?'Проверьте режим':'Копировать · '+(nx?'NX':'SolidCAM');
+  $('allCAM').textContent=blocked?'Проверьте режим':'Скопировать набор для '+(nx?'NX CAM':'SolidCAM');
+  $('transferHint').textContent='В набор войдут '+rows.length+' значений с названиями полей. '+(m==='mill'?'Включены S, подачи XY, чистовая, Z и наклонный вход.':'Проверьте поля для выбранной операции.')+' Для автоматического переноса откройте SZM CNC для Windows.';
   $('packError').textContent=blocked?error||'Проверьте параметры и предупреждения перед копированием.':'';
   $('allCAM').disabled=$('numbersCAM').disabled=blocked;
   $('camPreview').replaceChildren();
@@ -3555,7 +3568,7 @@ function refreshPack(){
   });
   const sub=m==='mill'&&tool().dove?'Ласточкин хвост':m==='chamfer'?(cOp==='csink'?'Зенкование':'Контур'):m==='thread'?(tKind==='in'?'Внутренняя':'Наружная'):m==='ream'?(qOp==='ream'?'Развёртка':'Расточка'):'';
   const title=[nx?'NX CAM':'SolidCAM',modeSel.selectedOptions[0].textContent,sub,mat().name].filter(Boolean).join(' · ');
-  $('allCAM').onclick=()=>copyPack([title,...rows.map(([k,v,u])=>[k,v,u].join('\t'))].join('\n'));
+  $('allCAM').onclick=()=>copyPack([title,...rows.map(([k,v,u])=>[k,v,u].join('\t'))].join('\n'),'Набор для '+(nx?'NX CAM':'SolidCAM')+' скопирован');
   $('numbersCAM').onclick=()=>copyPack(rows.map(r=>r[1]).join('\n'));
 }
 function destination(v){nx=v;save('szm.nx',nx);refreshPack()}
@@ -3615,6 +3628,12 @@ function layoutOperation(m,section){
     grid.before(levelPanel);
     grid.after(transferPanel);
   }
+  const desktop=window.matchMedia('(min-width:761px)').matches&&!document.body.classList.contains('compact');
+  const result=section.querySelector('.res');
+  if(desktop&&result){
+    const tiles=result.querySelector('.tiles')||result.querySelector('.small')||result;
+    if(pack.parentElement!==result)tiles.after(pack);
+  }else if(pack.parentElement!==transferPanel)transferPanel.append(pack);
   levelPanel.hidden=transferPanel.hidden=!EDIT[m]||m==='ball'&&bOp==='ra';
   if(levelPanel.hidden)return;
   const k=levelFactor(m),cfg=EDIT[m];
