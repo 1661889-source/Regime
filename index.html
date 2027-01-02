@@ -3361,7 +3361,28 @@ camNames.forEach((name,i)=>{
   $(id).onblur=()=>renderCam();
 });
 const camValues={};
-const camPercent=read('szm.camPercent',[60,10,10]);
+const camPercent=read('szm.camPercent',[60,25,50]);
+let entryKind='ramp';
+// Стартовые доли fz для входа. Для артикула без таблицы осевого резания нужна проверка каталога.
+function entryAutoPct(kind){
+  const iso=mat().iso,cut=tool();
+  const base=kind==='vertical'
+    ? ({P:25,M:20,K:25,N:35,S:15}[iso]||20)
+    : ({P:50,M:40,K:50,N:60,S:30}[iso]||40);
+  return Math.round(base*(cut.idx?0.7:1)*(num('ld')>4?0.8:1));
+}
+function entryAllowed(kind){
+  if(tool().dove)return '«Ласточкин хвост» требует бокового входа вне материала.';
+  if(kind==='vertical'&&tool().idx)return 'Для корпусной фрезы осевое врезание требует подтверждения производителем.';
+  if(kind==='vertical'&&!$('centerCut').checked)return 'Подтвердите, что фреза допускает вертикальное врезание.';
+  return '';
+}
+function syncEntry(){
+  $('camPct1').value=camPercent[1]=$('entryZPct').value=entryAutoPct('vertical');
+  $('camPct2').value=camPercent[2]=$('entryRampPct').value=entryAutoPct('ramp');
+  camValues.camZ=camValues.camRamp=null;
+  renderCam();
+}
 camPercent.forEach((v,i)=>{
   const label=document.createElement('label');
   label.textContent=['Чистовая, % fz XY','Z, % fz XY','Ramp, % fz XY'][i];
@@ -3409,6 +3430,7 @@ function renderCam(){
   if(!s||s.errors.length)issues.push('Проверьте предупреждения расчёта.');
   if(['sMan','fzMan'].some(k=>val(k)!==''&&num(k)<=0))issues.push('S и подача должны быть больше нуля.');
   if(camPercent.some(v=>!(v>0&&v<=100)))issues.push('Доли подачи должны быть больше 0 и не больше 100%.');
+  if(entryAllowed(entryKind))issues.push(entryAllowed(entryKind));
   const extra=camFields.slice(0,3).map((id,i)=>s?(camValues[id]??(s.fz*camPercent[i]/100))*camTeethPerMinute(i+1):null);
   camFields.slice(0,3).forEach((id,i)=>$(id).previousElementSibling.querySelector('small').textContent=camValues[id]==null?'Авто · '+camPercent[i]+'% fz XY':'Вручную · очистите для авто');
   const spins=[camValues.camFinishS??s?.finishN,camValues.camRampS??s?.n];
@@ -3425,7 +3447,12 @@ function renderCam(){
   $('camBad').textContent=issues.join(' ');
   const info=$('entryInfo');
   if(info){
-    info.textContent=s?'Z '+nf(extra[1],1)+' мм/мин · наклонный вход '+nf(extra[2],1)+' мм/мин. '+(camValues.camZ!=null||camValues.camRamp!=null?'Есть ручная подача. Изменение процента вернёт авто.':'Проценты применяются к fz XY.'):'Проверьте параметры фрезы.';
+    const current=entryKind==='vertical'?extra[1]:extra[2];
+    info.textContent=s?(entryKind==='vertical'?'Вертикально':'По наклонной')+' · '+nf(current,1)+' мм/мин · XY '+nf(s.F,1)+' мм/мин. Ручное значение можно ввести ниже.':'Проверьте параметры фрезы.';
+    if(document.activeElement!==$('entryManual'))$('entryManual').value=camValues[entryKind==='vertical'?'camZ':'camRamp']==null?'':rounded(current,2);
+    $('entryManual').placeholder=s?'Авто '+nf(current,1):'Авто';
+    $('entryManual').disabled=!s;
+    $('entryWarning').textContent=entryAllowed(entryKind)||'Стартовая оценка. Проверьте угол, осевой рез и удаление стружки по каталогу инструмента.';
   }
   for(const id of camIds)$(id+'Copy').disabled=!!issues.length||!(num(id)>0);
   $('camExample').disabled=!s;refreshPack();
@@ -3433,7 +3460,7 @@ function renderCam(){
 function clearCam(){for(const id of camFields)camValues[id]=null}
 $('camAuto').onclick=()=>{clearCam();$('resetMan').click();$('resetApAe').click();renderCam()};
 $('camExample').onclick=()=>{
-  camPercent.splice(0,3,60,10,10);camPercent.forEach((v,i)=>$('camPct'+i).value=v);save('szm.camPercent',camPercent);
+  camPercent.splice(0,3,60,entryAutoPct('vertical'),entryAutoPct('ramp'));camPercent.forEach((v,i)=>$('camPct'+i).value=v);save('szm.camPercent',camPercent);
   for(const id of camFields.slice(0,3))camValues[id]=null;renderCam();
 };
 for(const id of ['mat','toolType','grade','dia','z'])$(id).addEventListener('change',()=>{clearCam();renderCam()});
@@ -3540,9 +3567,30 @@ $('statusLine').before(transferPanel);
 transferPanel.append($('statusLine'),$('spindle'),$('actions'),pack);
 const entryPanel=document.createElement('div');
 entryPanel.id='entryPanel';entryPanel.className='panel';
-entryPanel.innerHTML='<strong>Врезание фрезой</strong><div class="pair" id="entryRatios"></div><p id="entryInfo"></p><small>10% — начальная настройка из примера. Для повышения подачи сверяйте допустимое осевое врезание и наклонный вход с каталогом фрезы.</small>';
+entryPanel.innerHTML='<strong>Вход в материал</strong><div class="seg" id="entryKind"><button type="button" data-v="ramp" aria-pressed="true">По наклонной</button><button type="button" data-v="vertical" aria-pressed="false">Вертикально</button></div><p id="entryInfo"></p><label>Подача входа, мм/мин <input id="entryManual" type="number" min="0" step="any" placeholder="Авто"></label><button type="button" id="entryReset">Вернуть авто</button><label id="centerCutLabel"><input id="centerCut" type="checkbox" style="width:auto;min-height:0"> Фреза допускает вертикальное врезание</label><p id="entryWarning"></p><details><summary>Настройка долей подачи</summary><div class="pair" id="entryRatios"></div></details>';
 $('spindle').after(entryPanel);
 $('entryRatios').append($('camPct1').parentElement,$('camPct2').parentElement);
+$('entryKind').querySelectorAll('button').forEach(button=>button.onclick=()=>{
+  entryKind=button.dataset.v;
+  $('entryKind').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
+  $('centerCutLabel').hidden=entryKind!=='vertical';
+  renderCam();
+});
+$('centerCutLabel').hidden=true;
+$('centerCut').onchange=renderCam;
+$('entryManual').oninput=()=>{
+  const id=entryKind==='vertical'?'camZ':'camRamp',value=num('entryManual');
+  camValues[id]=value>0?value/camTeethPerMinute(entryKind==='vertical'?2:3):null;
+  renderCam();
+};
+$('entryReset').onclick=()=>{camValues[entryKind==='vertical'?'camZ':'camRamp']=null;renderCam()};
+for(const [id,index] of [['entryZPct',1],['entryRampPct',2]]){
+  const input=document.createElement('input');input.type='number';input.min='0.1';input.max='100';input.step='any';input.id=id;
+  $('camPct'+index).parentElement.append(input);
+  input.oninput=()=>{$('camPct'+index).value=input.value;$('camPct'+index).dispatchEvent(new Event('input'))};
+}
+syncEntry();
+for(const id of ['mat','toolType','grade','dia','z','ld'])$(id).addEventListener('change',syncEntry);
 $('statusLine').after(Object.assign(document.createElement('button'),{id:'loadInfo'}));
 $('loadInfo').onclick=()=>{
   if(curMode()==='mill')return visit('compare');
