@@ -1,5 +1,5 @@
-const cacheName='szm-regime-v1';
-const files=['./','tools-mmc.json','index.html','calculator.html','app.webmanifest','icon192.png','icon512.png'];
+const cacheName='szm-regime-v2';
+const files=['./','tools-mmc.json','index.html','calculator.html','app.webmanifest','favicon.png','icon192.png','icon512.png'];
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(cacheName).then(cache=>cache.addAll(files)).then(()=>self.skipWaiting()));
 });
