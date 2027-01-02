@@ -3366,7 +3366,7 @@ camPercent.forEach((v,i)=>{
   const label=document.createElement('label');
   label.textContent=['Чистовая, % fz XY','Z, % fz XY','Ramp, % fz XY'][i];
   const input=document.createElement('input');input.type='number';input.min='0.1';input.max='100';input.step='any';input.value=v;input.id='camPct'+i;
-  input.oninput=()=>{camPercent[i]=input.value===''?null:+input.value;save('szm.camPercent',camPercent);renderCam()};
+  input.oninput=()=>{camValues[camFields[i]]=null;camPercent[i]=input.value===''?null:+input.value;save('szm.camPercent',camPercent);renderCam()};
   label.append(input);$('camRatios').append(label);
 });
 const rounded=(v,d=6)=>String(+v.toFixed(d));
@@ -3423,6 +3423,10 @@ function renderCam(){
     if(document.activeElement!==el)el.value=n!=null&&Number.isFinite(n*factor)&&(!el.disabled)?rounded(n*factor,i<4&&camUnits[0]?7:i>=4&&i<7&&!camUnits[1]?0:3):'';
   });
   $('camBad').textContent=issues.join(' ');
+  const info=$('entryInfo');
+  if(info){
+    info.textContent=s?'Z '+nf(extra[1],1)+' мм/мин · наклонный вход '+nf(extra[2],1)+' мм/мин. '+(camValues.camZ!=null||camValues.camRamp!=null?'Есть ручная подача. Изменение процента вернёт авто.':'Проценты применяются к fz XY.'):'Проверьте параметры фрезы.';
+  }
   for(const id of camIds)$(id+'Copy').disabled=!!issues.length||!(num(id)>0);
   $('camExample').disabled=!s;refreshPack();
 }
@@ -3534,6 +3538,11 @@ const transferPanel=document.createElement('div');
 transferPanel.className='pro';transferPanel.id='transferPanel';
 $('statusLine').before(transferPanel);
 transferPanel.append($('statusLine'),$('spindle'),$('actions'),pack);
+const entryPanel=document.createElement('div');
+entryPanel.id='entryPanel';entryPanel.className='panel';
+entryPanel.innerHTML='<strong>Врезание фрезой</strong><div class="pair" id="entryRatios"></div><p id="entryInfo"></p><small>10% — начальная настройка из примера. Для повышения подачи сверяйте допустимое осевое врезание и наклонный вход с каталогом фрезы.</small>';
+$('spindle').after(entryPanel);
+$('entryRatios').append($('camPct1').parentElement,$('camPct2').parentElement);
 $('statusLine').after(Object.assign(document.createElement('button'),{id:'loadInfo'}));
 $('loadInfo').onclick=()=>{
   if(curMode()==='mill')return visit('compare');
@@ -3566,11 +3575,12 @@ function layoutOperation(m,section){
   const per=m==='drill'||m==='ream'||m==='chamfer'&&cOp==='csink'?'мм/об':'мм/зуб';
   const n=pn(cfg.S[0]);
   const limit=nRec();
-  const source=m==='mill'&&num('catVc')>0?'По Vc каталога':'По Vc и Ø';
+  const source=m==='mill'&&num('catVc')>0?'Расчёт по каталогу':'Стартовый расчёт по Vc и рабочему Ø';
   const actual=num(cfg.S[1])?'вручную ':n===limit?(num('nMax')<num('nWork')?'предел станка ':'предел S '):'итог ';
   $('rpmAdvice').textContent=n?source+' '+nf(toolRPM[m])+(n!==toolRPM[m]||num(cfg.S[1])?' → '+actual+nf(n):'')+' об/мин':'Проверьте параметры';
   if(n&&num('nWork')>num('nMax')&&n!==limit)$('rpmAdvice').textContent+=' · Предел станка '+nf(limit);
   if(n>limit)$('rpmAdvice').textContent+=' · Выше предела '+nf(limit);
+  if(n&&toolRPM[m]>limit)$('rpmAdvice').textContent+=' · Vc ограничена возможностями станка';
   $('rpmAdvice').className=n>limit?'problem':'';
   $('levelHint').className=k>1?'problem':'';
   $('levelHint').textContent=(m==='tap'?'Обороты '+nf(k*100)+'% · шаг не меняется':'Обороты и подача ('+per+') · '+nf(k*100)+'%')+
@@ -3667,6 +3677,7 @@ function display(){
   const m=curMode(),ids=BAR[m],section=$(MODES[m]);
   layoutOperation(m,section);
   showSpindle(m);
+  entryPanel.hidden=m!=='mill';
   const warning=section.querySelector('.warns .bad'),unsafe=section.querySelector('pre[data-unsafe=true]');
   $('showCompare').hidden=m!=='mill';
   for(const el of millDetails)if(el)el.hidden=m!=='mill';
